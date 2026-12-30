@@ -1,0 +1,1 @@
+LibRaw commit: b2065d21f2fa40c732d7b2eccb04ddf097366659, used under CDDL-1.0, unmodified. This is a development snapshot, because no release up to 0.22.3 has X-E5 colour data. Move to the first release that lists the X-E5.

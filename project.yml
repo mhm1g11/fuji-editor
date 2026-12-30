@@ -1,0 +1,32 @@
+name: FujiEditor
+options:
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+packages:
+  EditorKit:
+    path: Packages/EditorKit
+targets:
+  FujiEditor:
+    type: application
+    platform: iOS
+    sources: [App]
+    dependencies:
+      - package: EditorKit
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: Fuji Editor
+        CFBundleShortVersionString: "0.1.0"
+        CFBundleVersion: "1"
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        ITSAppUsesNonExemptEncryption: false
+        NSPhotoLibraryAddUsageDescription: Saves the photos you export.
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.mhm1g11.fujieditor
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1"
