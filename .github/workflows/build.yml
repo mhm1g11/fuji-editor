@@ -26,3 +26,28 @@ jobs:
           name: FujiEditor
           path: build/FujiEditor.ipa
           retention-days: 14
+  samples:
+    # Real X-E5 files through both decoders, with small copies to look at.
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: Samples
+          key: samples-${{ hashFiles('Tools/fetch-samples.sh') }}
+      - run: Tools/fetch-samples.sh
+      - run: brew install exiftool
+      - run: |
+          RAF_SAMPLES="$PWD/Samples" RAF_OUTPUT="$PWD/build/samples" \
+            swift test --package-path Packages/EditorKit --filter SampleTests
+      - run: |
+          for f in Samples/*.RAF; do
+            exiftool -b -PreviewImage "$f" > "build/samples/$(basename "$f" .RAF)-camera.jpg"
+          done
+          sips -Z 1400 build/samples/*.jpg >/dev/null
+      - uses: actions/upload-artifact@v4
+        with:
+          name: samples
+          path: build/samples
+          retention-days: 14

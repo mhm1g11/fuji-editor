@@ -61,6 +61,9 @@ final class SampleTests: XCTestCase {
             .contentsOfDirectory(at: URL(fileURLWithPath: folder), includingPropertiesForKeys: nil)
             .filter { $0.pathExtension.lowercased() == "raf" }
         XCTAssertFalse(files.isEmpty, "No RAF files in \(folder)")
+        let output = ProcessInfo.processInfo.environment["RAF_OUTPUT"].map { URL(fileURLWithPath: $0) }
+            ?? FileManager.default.temporaryDirectory
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         let renderer = try Renderer()
         for file in files {
             for decoder in [AppleDecoder(), LibRawDecoder()] as [any RawDecoder] {
@@ -69,7 +72,7 @@ final class SampleTests: XCTestCase {
                 let seconds = Date().timeIntervalSince(start)
                 XCTAssertGreaterThan(max(image.texture.width, image.texture.height), 4000, file.lastPathComponent)
                 XCTAssertEqual(image.warnings, [], file.lastPathComponent)
-                let out = FileManager.default.temporaryDirectory
+                let out = output
                     .appendingPathComponent("\(file.deletingPathExtension().lastPathComponent)-\(decoder.kind.rawValue).jpg")
                 try JPEGExporter.export(image.texture, settings: EditSettings(), metadataFrom: file, quality: 0.9,
                                         renderer: renderer, to: out)
