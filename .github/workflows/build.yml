@@ -9,25 +9,7 @@ permissions:
   contents: read
 jobs:
   test:
-    runs-on: macos-26
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - run: swift test --package-path Packages/EditorKit
-  app:
-    runs-on: macos-26
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - run: brew install xcodegen
-      - run: Tools/build-ipa.sh
-      - uses: actions/upload-artifact@v4
-        with:
-          name: FujiEditor
-          path: build/FujiEditor.ipa
-          retention-days: 14
-  samples:
-    # Real X-E5 files through both decoders, with small copies to look at.
+    # All tests, with real X-E5 files through both decoders and small copies to look at.
     runs-on: macos-26
     timeout-minutes: 45
     steps:
@@ -40,7 +22,7 @@ jobs:
       - run: brew install exiftool
       - run: |
           RAF_SAMPLES="$PWD/Samples" RAF_OUTPUT="$PWD/build/samples" \
-            swift test --package-path Packages/EditorKit --filter SampleTests
+            swift test --package-path Packages/EditorKit
       - run: |
           for f in Samples/*.RAF; do
             exiftool -b -PreviewImage "$f" > "build/samples/$(basename "$f" .RAF)-camera.jpg"
@@ -50,4 +32,16 @@ jobs:
         with:
           name: samples
           path: build/samples
+          retention-days: 14
+  app:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen
+      - run: Tools/build-ipa.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FujiEditor
+          path: build/FujiEditor.ipa
           retention-days: 14

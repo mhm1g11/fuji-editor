@@ -77,8 +77,59 @@ final class SampleTests: XCTestCase {
                 try JPEGExporter.export(image.texture, settings: EditSettings(), metadataFrom: file, quality: 0.9,
                                         renderer: renderer, to: out)
                 print("\(file.lastPathComponent) \(image.version) \(image.texture.width)x\(image.texture.height)",
-                      String(format: "%.2f s", seconds), out.path)
+                      String(format: "%.2f s", seconds))
+
+                // The camera's own JPEG inside the RAF shows what the photo should look like.
+                let ours = try grid(CGImageSourceCreateWithURL(out as CFURL, nil).flatMap {
+                    CGImageSourceCreateImageAtIndex($0, 0, nil)
+                }, "export")
+                let camera = try grid(cameraJPEG(file), "camera JPEG")
+                let upright = correlation(ours, camera), upsideDown = correlation(ours.reversed(), camera)
+                let means = { (g: [SIMD3<Double>]) in g.reduce(.zero, +) / Double(g.count) }
+                print("  match \(upright), upside down \(upsideDown), mean ours \(means(ours)), camera \(means(camera))")
+                XCTAssertGreaterThan(upright, 0.85, "\(file.lastPathComponent) \(decoder.kind)")
+                XCTAssertGreaterThan(upright, upsideDown, "\(file.lastPathComponent) \(decoder.kind)")
             }
         }
+    }
+
+    private func cameraJPEG(_ file: URL) -> CGImage? {
+        guard let source = CGImageSourceCreateWithURL(file as CFURL, nil) else { return nil }
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, [
+            kCGImageSourceCreateThumbnailFromImageIfAbsent: false,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+        ] as CFDictionary)
+    }
+
+    /// Mean sRGB colours, 0 to 255, on a coarse grid, row by row from the top.
+    private func grid(_ image: CGImage?, _ name: String) throws -> [SIMD3<Double>] {
+        let image = try XCTUnwrap(image, "No \(name)")
+        let w = 480, h = 320, block = 20
+        let context = try XCTUnwrap(CGContext(
+            data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        context.interpolationQuality = .high
+        context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        let bytes = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+        var cells = [SIMD3<Double>](repeating: .zero, count: (w / block) * (h / block))
+        for y in 0..<h {
+            for x in 0..<w {
+                let p = bytes + (y * w + x) * 4
+                cells[(y / block) * (w / block) + x / block] += SIMD3(Double(p[0]), Double(p[1]), Double(p[2]))
+            }
+        }
+        return cells.map { $0 / Double(block * block) }
+    }
+
+    private func correlation(_ a: [SIMD3<Double>], _ b: [SIMD3<Double>]) -> Double {
+        let x = a.map { $0.sum() }, y = b.map { $0.sum() }
+        let mx = x.reduce(0, +) / Double(x.count), my = y.reduce(0, +) / Double(y.count)
+        var xy = 0.0, xx = 0.0, yy = 0.0
+        for (p, q) in zip(x, y) {
+            xy += (p - mx) * (q - my)
+            xx += (p - mx) * (p - mx)
+            yy += (q - my) * (q - my)
+        }
+        return xy / max((xx * yy).squareRoot(), 1e-9)
     }
 }
