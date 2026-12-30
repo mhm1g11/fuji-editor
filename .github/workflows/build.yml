@@ -9,30 +9,13 @@ permissions:
   contents: read
 jobs:
   test:
-    # All tests, with real X-E5 files through both decoders and small copies to look at.
+    # Real X-E5 files are tested on a Mac with Samples/, because raw.pixls.us cannot be
+    # reached from GitHub's machines. SampleTests skips itself here.
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/cache@v4
-        with:
-          path: Samples
-          key: samples-${{ hashFiles('Tools/fetch-samples.sh') }}
-      - run: Tools/fetch-samples.sh
-      - run: brew install exiftool
-      - run: |
-          RAF_SAMPLES="$PWD/Samples" RAF_OUTPUT="$PWD/build/samples" \
-            swift test --package-path Packages/EditorKit
-      - run: |
-          for f in Samples/*.RAF; do
-            exiftool -b -PreviewImage "$f" > "build/samples/$(basename "$f" .RAF)-camera.jpg"
-          done
-          sips -Z 1400 build/samples/*.jpg >/dev/null
-      - uses: actions/upload-artifact@v4
-        with:
-          name: samples
-          path: build/samples
-          retention-days: 14
+      - run: swift test --package-path Packages/EditorKit
   app:
     runs-on: macos-26
     timeout-minutes: 30

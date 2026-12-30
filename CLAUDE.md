@@ -4,7 +4,7 @@ Native iPhone RAW editor for the Fujifilm X-E5. Personal app, installed with Sid
 
 ## Commands (on a Mac)
 - Tests: `swift test --package-path Packages/EditorKit`
-- Tests on real files: `RAF_SAMPLES=~/path/to/rafs swift test --package-path Packages/EditorKit --filter SampleTests`
+- Tests on real files: `Tools/fetch-samples.sh` once, then `RAF_SAMPLES="$PWD/Samples" RAF_OUTPUT="$PWD/build/samples" swift test --package-path Packages/EditorKit --filter SampleTests`
 - Xcode project: `xcodegen && open FujiEditor.xcodeproj`
 - Unsigned IPA: `Tools/build-ipa.sh`
 
