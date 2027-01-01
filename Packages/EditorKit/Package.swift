@@ -27,7 +27,7 @@ let package = Package(
         .target(name: "RawDecoding", dependencies: ["CLibRaw"]),
         .target(name: "RenderEngine", dependencies: ["EditModel"]),
         .target(name: "Exporting", dependencies: ["EditModel", "RenderEngine"]),
-        .testTarget(name: "EditorKitTests", dependencies: ["EditModel", "RawDecoding", "RenderEngine", "Exporting"]),
+        .testTarget(name: "EditorKitTests", dependencies: ["EditModel", "CLibRaw", "RawDecoding", "RenderEngine", "Exporting"]),
     ],
     cxxLanguageStandard: .cxx17
 )

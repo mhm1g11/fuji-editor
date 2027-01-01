@@ -13,6 +13,8 @@ typedef struct {
     int is_xtrans;
     int dynamic_range;          // 100, 200 or 400. 0 when unknown
     float brightness_ev;        // Fujifilm exposure compensation stored in the file
+    float midpoint_shift;       // EV, how far the camera moved middle grey. 0 when unknown
+    int film_mode;              // Fujifilm film simulation code, -1 when unknown
     char make[64], model[64];
 } fuji_raw_info;
 
