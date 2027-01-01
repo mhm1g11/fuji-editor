@@ -340,9 +340,10 @@ final class EditorModel {
     /// Pixels of the export. Nil before a photo is open.
     var exportSize: (width: Int, height: Int)? {
         guard image != nil else { return nil }
-        // The preview is smaller than the RAF, but has the same shape. LibRaw keeps a few more edge pixels.
-        let size = imageSize, scale = (decoderKind == .apple ? 7728 : 7752) / max(size.width, size.height)
-        let picture = settings.geometry.pictureSize(width: size.width * scale, height: size.height * scale)
+        // The sizes of an X-E5 RAF, because the preview is smaller. LibRaw keeps a few more edge pixels.
+        let (long, short) = decoderKind == .apple ? (7728.0, 5152.0) : (7752.0, 5178.0)
+        let isWide = imageSize.width > imageSize.height
+        let picture = settings.geometry.pictureSize(width: isWide ? long : short, height: isWide ? short : long)
         return exportOptions.size.pixels(width: picture.width, height: picture.height)
     }
 }

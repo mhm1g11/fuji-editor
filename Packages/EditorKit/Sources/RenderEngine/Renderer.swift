@@ -191,8 +191,8 @@ public final class Renderer: @unchecked Sendable {
         look_sharpening(Float(image.scale / pixelScale), &weights, &sharpenGain)
         var paper = SIMD4<Float>.zero
         if settings.geometry.aspect == .whiteSquare {
-            // One more pixel, because the frame can be a part of a pixel smaller than the output.
-            let reach = frame.max() / 2 + 1
+            // Less than half a pixel more, for bars that differ by one pixel. More would show as a line beside the photo.
+            let reach = frame.max() / 2 + 0.25
             paper = SIMD4(lowHalf: frame / 2 - reach, highHalf: frame / 2 + reach)
         }
         func flag(_ value: Int32) -> UInt32 { value != 0 ? 1 : 0 }
