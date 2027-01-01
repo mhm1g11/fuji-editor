@@ -37,17 +37,10 @@ struct ExportSheet: View {
                         }
                     }
                 }
-                if model.isBusy {
-                    HStack {
-                        ProgressView()
-                        Text("Developing the full photo").foregroundStyle(.secondary)
-                    }
-                } else if isSaved {
-                    Label("Saved", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-                }
-                if let error = model.errorMessage { Text(error).foregroundStyle(.red) }
             }
             .disabled(model.isBusy)
+            // Outside the form, because the half-height sheet would hide its last rows.
+            .safeAreaInset(edge: .bottom) { status }
             .navigationTitle("Export")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
@@ -61,6 +54,26 @@ struct ExportSheet: View {
             case .success: isSaved = true
             case .failure(let error): model.errorMessage = error.localizedDescription
             }
+        }
+    }
+
+    @ViewBuilder private var status: some View {
+        if model.isBusy || isSaved || model.errorMessage != nil {
+            VStack(spacing: 6) {
+                if model.isBusy {
+                    HStack {
+                        ProgressView()
+                        Text("Developing the full photo").foregroundStyle(.secondary)
+                    }
+                } else if isSaved {
+                    Label("Saved", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                }
+                if let error = model.errorMessage { Text(error).foregroundStyle(.red) }
+            }
+            .font(.subheadline)
+            .frame(maxWidth: .infinity)
+            .padding()
+            .background(.bar)
         }
     }
 }

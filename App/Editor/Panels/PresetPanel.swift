@@ -226,11 +226,14 @@ struct PresetPanel: View {
             picture()
                 .frame(width: 96, height: 120)
                 .clipShape(.rect(cornerRadius: 8))
+                // Clipping hides the rest of a wide photo, but it would still take the taps of the next card.
+                .allowsHitTesting(false)
                 .overlay(alignment: .topTrailing) {
                     if isFavorite { Image(systemName: "star.fill").font(.caption2).padding(6).shadow(radius: 2) }
                 }
             Text(name).font(.caption).lineLimit(1).frame(width: 96)
         }
+        .contentShape(.rect)
     }
 
     @ViewBuilder private func thumbnail(_ preset: Preset) -> some View {
@@ -288,10 +291,13 @@ struct PresetPanel: View {
         var photo: ObjectIdentifier?
         var presets: [Preset]
         var geometry: Geometry
+        /// Presets leave these as they are, so they change the thumbnails.
+        var perPhoto: [Double]
     }
 
     private var thumbnailKey: Key {
-        Key(photo: model.image.map { ObjectIdentifier($0.texture) }, presets: library.presets, geometry: model.settings.geometry)
+        Key(photo: model.image.map { ObjectIdentifier($0.texture) }, presets: library.presets, geometry: model.settings.geometry,
+            perPhoto: Preset.perPhoto.map { model.settings.values[$0] })
     }
 
     /// Small renders of this photo with each preset, without the masks.

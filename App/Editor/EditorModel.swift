@@ -247,6 +247,11 @@ final class EditorModel {
     var selectedMaskIndex: Int? { settings.masks.firstIndex { $0.id == selectedMask } }
 
     func addMask() {
+        appendMask()
+        commit()
+    }
+
+    private func appendMask() {
         guard settings.masks.count < EditSettings.maximumMasks else { return }
         let used = Set(settings.masks.map(\.name))
         let name = (1...).lazy.map { "Mask \($0)" }.first { !used.contains($0) }!
@@ -255,7 +260,6 @@ final class EditorModel {
         selectedMask = mask.id
         isPainting = true
         brush.erases = false
-        commit()
     }
 
     func deleteSelectedMask() {
@@ -265,9 +269,11 @@ final class EditorModel {
         commit()
     }
 
+    /// Makes a mask if there is none. Both are one step for undo.
     /// `radius` is relative to the long edge of the photo.
     func beginStroke(at point: Point, radius: Double) {
-        if selectedMaskIndex == nil { addMask() }
+        commit()
+        if selectedMaskIndex == nil { appendMask() }
         guard let index = selectedMaskIndex else { return }
         settings.masks[index].strokes.append(Stroke(
             points: [point], radius: radius, hardness: 1 - brush.feather / 100, flow: brush.flow / 100,
@@ -280,8 +286,8 @@ final class EditorModel {
     }
 
     func cancelStroke() {
-        guard let index = selectedMaskIndex, !settings.masks[index].strokes.isEmpty else { return }
-        settings.masks[index].strokes.removeLast()
+        settings = committed
+        if selectedMaskIndex == nil { selectedMask = settings.masks.last?.id }
     }
 
     // MARK: Export
