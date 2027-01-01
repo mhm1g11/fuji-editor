@@ -2,9 +2,9 @@
 
 ## LightCraft and craft-libs
 
-The camera look, the sliders, the curves and the film grain of this app are ported to C++, Metal and Swift from
+The camera look, the sliders, the curves, the film grain and the build-up of the brush of this app are ported to C++, Metal and Swift from
 LightCraft 0.24.0 (https://github.com/storytold/lightcraft) and its craft-libs, and modified. The ported parts are
-`Packages/EditorKit/Sources/CLook`, `Shaders.swift` in `RenderEngine` and `Curves.swift` in `EditModel`.
+`Packages/EditorKit/Sources/CLook`, `Shaders.swift` and `MaskPainter.swift` in `RenderEngine` and `Curves.swift` in `EditModel`.
 LightCraft is offered under MIT or Apache-2.0. This app uses it under MIT.
 
 MIT License

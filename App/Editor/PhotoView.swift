@@ -149,7 +149,9 @@ struct PhotoView: UIViewRepresentable {
             }
             guard let buffer = renderer.makeCommandBuffer() else { return }
             let pixels = Float(drawable.texture.width) / Float(view.bounds.width)
-            let rect = photoRect(in: view.bounds.size)
+            let rect = photoRect(in: view.bounds.size), size = model.imageSize
+            let cropped = shownGeometry.croppedSize(width: size.width, height: size.height)
+            model.longEdgeOnScreen = max(1, max(size.width, size.height) * rect.width / cropped.width)
             do {
                 try renderer.encode(image, to: drawable.texture, settings: shown, space: .displayP3,
                                     frame: SIMD2(Float(rect.width), Float(rect.height)) * pixels,
@@ -254,12 +256,8 @@ struct PhotoView: UIViewRepresentable {
 
         func began(_ touch: UITouch, in view: UIView) {
             guard paints, image != nil else { return }
-            let size = model.imageSize
-            let cropped = settings.geometry.croppedSize(width: size.width, height: size.height)
-            let sourcePixelsPerPoint = cropped.width / photoRect(in: view.bounds.size).width
             isStroking = true
-            model.beginStroke(at: photoPoint(touch.location(in: view), in: view),
-                              radius: model.brush.size * sourcePixelsPerPoint / max(size.width, size.height))
+            model.beginStroke(at: photoPoint(touch.location(in: view), in: view))
         }
 
         func moved(_ touches: [UITouch], in view: UIView) {

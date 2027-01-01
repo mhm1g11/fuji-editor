@@ -547,7 +547,6 @@ struct Brush {
     int2 first;       // top left pixel of the area to work on
     float radius;     // pixels
     float hardness;
-    float flow;
     float opacity;
     uint erases;
     uint count;
@@ -557,24 +556,25 @@ kernel void clearMask(texture2d<float, access::write> texture [[texture(0)]], ui
     if (id.x < texture.get_width() && id.y < texture.get_height()) texture.write(float4(0), id);
 }
 
-// Adds dabs to the stroke. Flow builds up where dabs overlap.
+// Adds dabs to the stroke. Red is the flow, which builds up where dabs overlap. Green is the soft edge, the highest
+// of all dabs, because edges that build up too become hard. A dab is x, y and its flow.
 kernel void paintDabs(texture2d<float, access::read_write> stroke [[texture(0)]],
                       constant Brush &b [[buffer(0)]],
-                      constant float2 *dabs [[buffer(1)]],
+                      constant float3 *dabs [[buffer(1)]],
                       uint2 id [[thread_position_in_grid]]) {
     int2 at = b.first + int2(id);
     if (any(at < 0) || at.x >= int(stroke.get_width()) || at.y >= int(stroke.get_height())) return;
-    float value = stroke.read(uint2(at)).r;
+    float2 value = stroke.read(uint2(at)).rg;
     float core = min(b.hardness, 0.98) * b.radius;
     for (uint i = 0; i < b.count; i++) {
-        float a = b.flow * (1.0 - smoothstep(core, b.radius, distance(float2(at) + 0.5, dabs[i])));
-        value += (1.0 - value) * a;
+        float edge = 1.0 - smoothstep(core, b.radius, distance(float2(at) + 0.5, dabs[i].xy));
+        if (edge > 0.0) value = float2(value.r + (1.0 - value.r) * dabs[i].z, max(value.g, edge));
     }
-    stroke.write(float4(value), uint2(at));
+    stroke.write(float4(value, 0, 0), uint2(at));
 }
 
-static float applied(float old, float stroke, constant Brush &b) {
-    float s = stroke * b.opacity;
+static float applied(float old, float2 stroke, constant Brush &b) {
+    float s = stroke.r * stroke.g * b.opacity;
     return b.erases ? old * (1.0 - s) : old + (1.0 - old) * s;
 }
 
@@ -587,7 +587,7 @@ kernel void showStroke(texture2d<float, access::read> finished [[texture(0)]],
                        uint2 id [[thread_position_in_grid]]) {
     int2 at = b.first + int2(id);
     if (any(at < 0) || at.x >= int(stroke.get_width()) || at.y >= int(stroke.get_height())) return;
-    masks.write(float4(applied(finished.read(uint2(at)).r, stroke.read(uint2(at)).r, b)), uint2(at), slice);
+    masks.write(float4(applied(finished.read(uint2(at)).r, stroke.read(uint2(at)).rg, b)), uint2(at), slice);
 }
 
 kernel void finishStroke(texture2d<float, access::read_write> finished [[texture(0)]],
@@ -595,7 +595,7 @@ kernel void finishStroke(texture2d<float, access::read_write> finished [[texture
                          constant Brush &b [[buffer(0)]],
                          uint2 id [[thread_position_in_grid]]) {
     if (id.x >= stroke.get_width() || id.y >= stroke.get_height()) return;
-    finished.write(float4(applied(finished.read(id).r, stroke.read(id).r, b)), id);
+    finished.write(float4(applied(finished.read(id).r, stroke.read(id).rg, b)), id);
     stroke.write(float4(0), id);
 }
 """

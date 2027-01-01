@@ -8,12 +8,16 @@ struct ValueSlider: View {
     let range: ClosedRange<Double>
     var neutral: Double = 0
     var format = "%.0f"
+    var onEditing: (Bool) -> Void = { _ in }
     var onCommit: () -> Void = {}
 
     var body: some View {
         HStack(spacing: 10) {
             Text(title).frame(width: 104, alignment: .leading).lineLimit(1).minimumScaleFactor(0.8)
-            Slider(value: $value, in: range) { editing in if !editing { onCommit() } }
+            Slider(value: $value, in: range) { editing in
+                onEditing(editing)
+                if !editing { onCommit() }
+            }
                 .accessibilityLabel(title)
             Button(String(format: format, value)) {
                 value = neutral

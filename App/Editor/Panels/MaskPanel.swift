@@ -7,7 +7,7 @@ struct MaskPanel: View {
     var body: some View {
         VStack(spacing: 4) {
             masks
-            if let index = model.selectedMaskIndex {
+            if model.selectedMaskIndex != nil {
                 Picker("Mode", selection: $model.isPainting) {
                     Text("Brush").tag(true)
                     Text("Adjust").tag(false)
@@ -16,7 +16,7 @@ struct MaskPanel: View {
                 .padding(.horizontal)
                 ScrollView {
                     VStack(spacing: 2) {
-                        if model.isPainting { brush(index) } else {
+                        if model.isPainting { brush } else {
                             ParameterSliders(parameters: Parameter.local, values: values, onCommit: model.commit)
                         }
                     }
@@ -76,20 +76,59 @@ struct MaskPanel: View {
         model.commit()
     }
 
-    @ViewBuilder private func brush(_ index: Int) -> some View {
+    @ViewBuilder private var brush: some View {
         HStack(spacing: 8) {
-            Button("Paint", systemImage: "paintbrush.pointed") { model.brush.erases = false }
-                .buttonStyle(ChipStyle(isSelected: !model.brush.erases))
-            Button("Erase", systemImage: "eraser") { model.brush.erases = true }
-                .buttonStyle(ChipStyle(isSelected: model.brush.erases))
+            Button("Paint") { paint(erases: false) }
+                .buttonStyle(ChipStyle(isSelected: !model.changesLastStroke && !model.brush.erases))
+            Button("Erase") { paint(erases: true) }
+                .buttonStyle(ChipStyle(isSelected: !model.changesLastStroke && model.brush.erases))
+            Button("Last stroke") { model.changesLastStroke = true }
+                .buttonStyle(ChipStyle(isSelected: model.changesLastStroke))
+                .disabled(!model.hasStroke)
+                .opacity(model.hasStroke ? 1 : 0.5)
+                .accessibilityHint("The sliders change the stroke that you painted last.")
             Spacer()
             Button(model.showsOverlay ? "Hide red" : "Show red") { model.showsOverlay.toggle() }
                 .font(.subheadline)
         }
+        .lineLimit(1)
         .frame(height: 44)
-        ValueSlider(title: "Size", value: $model.brush.size, range: 4...150, neutral: 30)
-        ValueSlider(title: "Feather", value: $model.brush.feather, range: 0...100, neutral: 70)
-        ValueSlider(title: "Flow", value: $model.brush.flow, range: 2...100, neutral: 60)
-        ValueSlider(title: "Opacity", value: $model.brush.opacity, range: 5...100, neutral: 100)
+        slider("Size", $model.shownBrush.size, 4...150, neutral: 30)
+        slider("Feather", $model.shownBrush.feather, 0...100, neutral: 70)
+        slider("Flow", $model.shownBrush.flow, 2...100, neutral: 100)
+        slider("Opacity", $model.shownBrush.opacity, 5...100, neutral: 100)
+    }
+
+    private func paint(erases: Bool) {
+        model.changesLastStroke = false
+        model.brush.erases = erases
+    }
+
+    private func slider(_ title: String, _ value: Binding<Double>, _ range: ClosedRange<Double>, neutral: Double) -> some View {
+        ValueSlider(title: title, value: value, range: range, neutral: neutral,
+                    onEditing: { model.showsBrush = $0 && !model.changesLastStroke }, onCommit: model.commit)
+    }
+}
+
+/// The brush at its real size and softness, in the middle of the photo.
+struct BrushPreview: View {
+    let brush: BrushSettings
+
+    var body: some View {
+        let core = min(1 - brush.feather / 100, 0.98), flow = brush.flow / 100
+        // The middle of a straight stroke gets two radii of flow.
+        let strength = (1 - (1 - flow) * (1 - flow)) * brush.opacity / 100
+        let stops = (0...12).map { step in
+            let t = Double(step) / 12
+            return Gradient.Stop(color: (brush.erases ? Color.white : .red).opacity(0.8 * strength * (1 - t * t * (3 - 2 * t))),
+                                 location: core + (1 - core) * t)
+        }
+        Circle()
+            .fill(RadialGradient(stops: stops, center: .center, startRadius: 0, endRadius: brush.size))
+            .overlay { Circle().stroke(.black.opacity(0.6), lineWidth: 3) }
+            .overlay { Circle().stroke(.white, lineWidth: 1) }
+            .frame(width: brush.size * 2, height: brush.size * 2)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }

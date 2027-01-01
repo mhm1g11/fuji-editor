@@ -8,7 +8,7 @@ public struct Stroke: Codable, Equatable, Sendable {
     public var radius: Double
     /// Share of the radius at full strength, 0 to 1. The rest fades out.
     public var hardness: Double
-    /// Strength of one dab. It builds up within the stroke.
+    /// What the stroke gains for each radius that it moves, 0 to 1.
     public var flow: Double
     /// The most that one stroke can reach.
     public var opacity: Double

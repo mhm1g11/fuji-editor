@@ -12,7 +12,6 @@ public final class MaskPainter {
         var first: SIMD2<Int32>
         var radius: Float
         var hardness: Float
-        var flow: Float
         var opacity: Float
         var erases: UInt32
         var count: UInt32
@@ -33,7 +32,7 @@ public final class MaskPainter {
         self.width = max(1, Int((Double(width) * scale).rounded()))
         self.height = max(1, Int((Double(height) * scale).rounded()))
         finished = try renderer.makeTexture(.r32Float, self.width, self.height, storage: .private)
-        current = try renderer.makeTexture(.r32Float, self.width, self.height, storage: .private)
+        current = try renderer.makeTexture(.rgba16Float, self.width, self.height, storage: .private)
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(
             pixelFormat: .r8Unorm, width: self.width, height: self.height, mipmapped: false)
         descriptor.textureType = .type2DArray
@@ -58,13 +57,20 @@ public final class MaskPainter {
         }
     }
 
-    /// Handles the two cases of live painting, more points and a next stroke.
+    /// Handles the live cases, which are more points, a next stroke and other brush values for the last stroke.
     private func extend(_ slice: Int, to strokes: [Stroke], _ encoder: MTLComputeCommandEncoder) -> Bool {
         guard liveSlice == slice, let old = drawn[slice], let last = old.last, let new = strokes.last else { return false }
         if strokes.count == old.count {
+            guard strokes.dropLast() == old.dropLast() else { return false }
             var start = new
             start.points = last.points
-            guard start == last, new.points.starts(with: last.points), strokes.dropLast() == old.dropLast() else { return false }
+            guard start == last, new.points.starts(with: last.points) else {
+                encoder.setTexture(current, index: 0)
+                renderer.dispatch(encoder, renderer.clearMask, width, height)
+                paint(new, from: 0, slice: nil, encoder)
+                show(new, slice, first: .zero, width: width, height: height, encoder)
+                return true
+            }
         } else if strokes.count == old.count + 1, strokes.dropLast().elementsEqual(old) {
             finish(last, encoder)
             liveDabs = 0
@@ -97,6 +103,8 @@ public final class MaskPainter {
         liveDabs = all.count
         guard start < all.count else { return }
         let radius = self.radius(stroke)
+        // Flow is what the stroke gains for each radius that it moves. The first dab counts as one radius.
+        let flow = Float(min(max(stroke.flow, 0), 1)), step = 1 - pow(1 - flow, spacing(stroke) / radius)
         for chunk in stride(from: start, to: all.count, by: 16) {
             let part = Array(all[chunk..<min(chunk + 16, all.count)])
             let low = part.reduce(part[0]) { simd_min($0, $1) } - radius
@@ -105,10 +113,11 @@ public final class MaskPainter {
             let x1 = min(width, Int(high.x.rounded(.up))), y1 = min(height, Int(high.y.rounded(.up)))
             guard x0 < x1, y0 < y1 else { continue }
             let first = SIMD2(Int32(x0), Int32(y0))
+            let inked = part.enumerated().map { SIMD3($1, chunk + $0 == 0 ? flow : step) }
             var brush = self.brush(stroke, first: first, count: part.count)
             encoder.setTexture(current, index: 0)
             encoder.setBytes(&brush, length: MemoryLayout<Brush>.stride, index: 0)
-            encoder.setBytes(part, length: part.count * MemoryLayout<SIMD2<Float>>.stride, index: 1)
+            encoder.setBytes(inked, length: inked.count * MemoryLayout<SIMD3<Float>>.stride, index: 1)
             renderer.dispatch(encoder, renderer.paintDabs, x1 - x0, y1 - y0)
             if let slice { show(stroke, slice, first: first, width: x1 - x0, height: y1 - y0, encoder) }
         }
@@ -138,8 +147,10 @@ public final class MaskPainter {
         max(1, Float(stroke.radius) * Float(max(width, height)))
     }
 
+    private func spacing(_ stroke: Stroke) -> Float { max(0.5, radius(stroke) * 0.2) }
+
     private func brush(_ stroke: Stroke, first: SIMD2<Int32>, count: Int) -> Brush {
-        Brush(first: first, radius: radius(stroke), hardness: Float(stroke.hardness), flow: Float(stroke.flow),
+        Brush(first: first, radius: radius(stroke), hardness: Float(stroke.hardness),
               opacity: Float(stroke.opacity), erases: stroke.erases ? 1 : 0, count: UInt32(count))
     }
 
@@ -148,7 +159,7 @@ public final class MaskPainter {
         let size = SIMD2(Float(width), Float(height))
         let points = stroke.points.map { SIMD2(Float($0.x), Float($0.y)) * size }
         guard var previous = points.first else { return [] }
-        let spacing = max(0.5, radius(stroke) * 0.2)
+        let spacing = self.spacing(stroke)
         var result = [previous], rest = spacing
         for point in points.dropFirst() {
             let length = simd_distance(previous, point)

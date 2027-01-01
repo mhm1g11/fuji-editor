@@ -22,12 +22,12 @@ enum Tool: String, CaseIterable, Identifiable {
     }
 }
 
-/// The brush that the next stroke uses.
+/// How the brush paints.
 struct BrushSettings: Equatable {
-    /// Points on screen, so a zoomed photo gets a finer brush.
+    /// Radius in points on screen, so a zoomed photo gets a finer brush.
     var size: Double = 30
     var feather: Double = 70
-    var flow: Double = 60
+    var flow: Double = 100
     var opacity: Double = 100
     var erases = false
 }
@@ -47,8 +47,17 @@ final class EditorModel {
     private(set) var recent: [URL] = []
     var errorMessage: String?
 
+    /// The brush that the next stroke uses.
     var brush = BrushSettings()
-    var selectedMask: UUID?
+    /// The brush sliders change the last stroke instead of the next one.
+    var changesLastStroke = false
+    /// A brush slider moves, so the photo shows the brush.
+    var showsBrush = false
+    /// Long edge of the whole photo in points on screen, with zoom.
+    @ObservationIgnored var longEdgeOnScreen = 1.0
+    var selectedMask: UUID? {
+        didSet { if selectedMask != oldValue { changesLastStroke = false } }
+    }
     var isPainting = true
     var showsOverlay = true
 
@@ -272,14 +281,38 @@ final class EditorModel {
         commit()
     }
 
+    private var lastStroke: Stroke? { selectedMaskIndex.flatMap { settings.masks[$0].strokes.last } }
+    var hasStroke: Bool { lastStroke != nil }
+
+    /// What the brush sliders show and change.
+    var shownBrush: BrushSettings {
+        get {
+            guard changesLastStroke, let stroke = lastStroke else { return brush }
+            return BrushSettings(size: stroke.radius * longEdgeOnScreen, feather: (1 - stroke.hardness) * 100,
+                                 flow: stroke.flow * 100, opacity: stroke.opacity * 100, erases: stroke.erases)
+        }
+        set {
+            guard changesLastStroke, let index = selectedMaskIndex, var stroke = lastStroke else {
+                brush = newValue
+                return
+            }
+            let old = shownBrush
+            if newValue.size != old.size { stroke.radius = newValue.size / longEdgeOnScreen }
+            stroke.hardness = 1 - newValue.feather / 100
+            stroke.flow = newValue.flow / 100
+            stroke.opacity = newValue.opacity / 100
+            settings.masks[index].strokes[settings.masks[index].strokes.count - 1] = stroke
+        }
+    }
+
     /// Makes a mask if there is none. Both are one step for undo.
-    /// `radius` is relative to the long edge of the photo.
-    func beginStroke(at point: Point, radius: Double) {
+    func beginStroke(at point: Point) {
         commit()
+        changesLastStroke = false
         if selectedMaskIndex == nil { appendMask() }
         guard let index = selectedMaskIndex else { return }
         settings.masks[index].strokes.append(Stroke(
-            points: [point], radius: radius, hardness: 1 - brush.feather / 100, flow: brush.flow / 100,
+            points: [point], radius: brush.size / longEdgeOnScreen, hardness: 1 - brush.feather / 100, flow: brush.flow / 100,
             opacity: brush.opacity / 100, erases: brush.erases))
     }
 

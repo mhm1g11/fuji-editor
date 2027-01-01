@@ -118,6 +118,10 @@ private struct PhotoArea: View {
                 PhotoView(model: model, renderer: renderer, image: image, settings: model.settings, tool: model.tool,
                           isPainting: model.isPainting, overlay: overlay)
                 if model.tool == .crop, model.settings.geometry.aspect != .whiteSquare { CropOverlay(model: model) }
+                if model.tool == .masks, model.showsBrush {
+                    // In an overlay, so that a big brush does not change the layout.
+                    Color.clear.overlay { BrushPreview(brush: model.brush) }.allowsHitTesting(false)
+                }
             } else if !model.isBusy {
                 ContentUnavailableView {
                     Label("No photo open", systemImage: "camera.aperture")

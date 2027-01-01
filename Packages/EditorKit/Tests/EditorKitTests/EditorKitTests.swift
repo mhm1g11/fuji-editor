@@ -311,19 +311,53 @@ extension RenderTests {
             part.points = Array(second.points.prefix(n))
             live.update([Mask(name: "1", strokes: [first, part])])
         }
-        fresh.update([Mask(name: "1", strokes: [first, second])])
+        func compare(_ strokes: [Stroke]) {
+            live.update([Mask(name: "1", strokes: strokes)])
+            fresh.update([Mask(name: "1", strokes: [])])
+            fresh.update([Mask(name: "1", strokes: strokes)])
+            let a = bytes(live, r), b = bytes(fresh, r)
+            XCTAssertGreaterThan(a.max()!, 150)
+            XCTAssertLessThanOrEqual(zip(a, b).map { abs(Int($0) - Int($1)) }.max()!, 1)
+        }
+        compare([first, second])
+        // The sliders can change the last stroke, and it can grow or get a next one afterwards.
+        var changed = second
+        changed.radius = 0.09
+        changed.hardness = 0.9
+        changed.opacity = 0.5
+        compare([first, changed])
+        changed.points.append(Point(0.5, 0.1))
+        compare([first, changed])
+        compare([first, changed, first])
+    }
+
+    private func bytes(_ painter: MaskPainter, _ r: Renderer) -> [UInt8] {
         let done = r.makeCommandBuffer()!
         done.commit()
         done.waitUntilCompleted()
-        func bytes(_ painter: MaskPainter) -> [UInt8] {
-            var result = [UInt8](repeating: 0, count: 300 * 200)
-            painter.texture.getBytes(&result, bytesPerRow: 300, bytesPerImage: 0,
-                                     from: MTLRegionMake2D(0, 0, 300, 200), mipmapLevel: 0, slice: 0)
-            return result
+        var result = [UInt8](repeating: 0, count: 300 * 200)
+        painter.texture.getBytes(&result, bytesPerRow: 300, bytesPerImage: 0,
+                                 from: MTLRegionMake2D(0, 0, 300, 200), mipmapLevel: 0, slice: 0)
+        return result
+    }
+
+    /// Dabs overlap a lot, and must not turn a soft edge into a hard one.
+    func testBrushValuesShapeTheStroke() throws {
+        let r = try renderer(), painter = try MaskPainter(r, width: 300, height: 200)
+        /// The mask across a long stroke with a radius of 60 pixels, at a distance from its middle.
+        func across(_ distance: Int, hardness: Double = 0, flow: Double = 1, opacity: Double = 1) -> Double {
+            let stroke = Stroke(points: [Point(0.1, 0.5), Point(0.9, 0.5)], radius: 0.2, hardness: hardness, flow: flow, opacity: opacity)
+            painter.update([Mask(name: "1", strokes: [stroke])])
+            return Double(bytes(painter, r)[(100 + distance) * 300 + 150]) / 255
         }
-        let a = bytes(live), b = bytes(fresh)
-        XCTAssertGreaterThan(a.max()!, 150)
-        XCTAssertLessThanOrEqual(zip(a, b).map { abs(Int($0) - Int($1)) }.max()!, 1)
+        XCTAssertEqual(across(0), 1, accuracy: 0.02)
+        XCTAssertEqual(across(30), 0.5, accuracy: 0.04)
+        XCTAssertEqual(across(45), 0.16, accuracy: 0.04)
+        XCTAssertEqual(across(45, hardness: 1), 1, accuracy: 0.02)
+        XCTAssertEqual(across(0, hardness: 1, flow: 0.5), 0.75, accuracy: 0.05)
+        XCTAssertEqual(across(0, hardness: 1, flow: 0.25), 0.44, accuracy: 0.05)
+        XCTAssertEqual(across(0, opacity: 0.4), 0.4, accuracy: 0.02)
+        XCTAssertEqual(across(65, hardness: 1), 0, accuracy: 0.01)
     }
 
     func testEditSurvivesSaving() throws {
