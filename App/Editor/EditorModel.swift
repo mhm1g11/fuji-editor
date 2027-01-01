@@ -335,8 +335,9 @@ final class EditorModel {
         isBusy = true
         defer { isBusy = false }
         let decoder = makeDecoder(), settings = self.settings, options = exportOptions, look = image?.look
+        // A name of its own, so that saving does not replace the JPEG of the camera or of another app.
         let file = URL.temporaryDirectory
-            .appending(path: rawURL.deletingPathExtension().lastPathComponent).appendingPathExtension("jpg")
+            .appending(path: rawURL.deletingPathExtension().lastPathComponent + "-fuji-editor.jpg")
         do {
             let start = Date()
             let free = try await Task.detached(priority: .userInitiated) {
