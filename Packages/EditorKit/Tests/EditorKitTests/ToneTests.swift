@@ -3,6 +3,7 @@ import CoreGraphics
 import Foundation
 import ImageIO
 import Metal
+import simd
 import XCTest
 @testable import RawDecoding
 @testable import RenderEngine

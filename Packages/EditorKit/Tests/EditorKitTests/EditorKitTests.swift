@@ -31,9 +31,24 @@ final class RenderTests: XCTestCase {
 
     func testGreyStaysNeutralAndEncodesAsSRGB() throws {
         let r = try renderer()
-        let image = try r.renderImage(flat(0.18, r), settings: EditSettings(), space: .sRGB)
+        let image = try r.renderImage(flat(0.18, r), settings: EditSettings(toneCurve: .linear), space: .sRGB)
         // 0.18 linear is 118 in sRGB. Rows 5 and 1090 lie in different strips.
         for y in [5, 1090] { for c in pixel(image, y: y) { XCTAssertEqual(c, 118, accuracy: 1) } }
+    }
+
+    func testCameraToneIsNeutralAndRisesToWhite() throws {
+        let r = try renderer()
+        var last = -1
+        for light: Float16 in [0, 0.02, 0.05, 0.1, 0.2, 0.4, 0.8, 1.5, 4] {
+            let p = pixel(try r.renderImage(flat(light, r), settings: EditSettings(), space: .sRGB), y: 5)
+            XCTAssertLessThanOrEqual(p.max()! - p.min()!, 1, "\(light)")
+            XCTAssertGreaterThan(p[1], last, "\(light)")
+            last = p[1]
+        }
+        XCTAssertEqual(last, 255)
+        // At the middle of the curve, 0.2, the output is half of full light, which is 188 in sRGB.
+        let middle = try r.renderImage(flat(0.2, r), settings: EditSettings(), space: .sRGB)
+        XCTAssertEqual(pixel(middle, y: 5)[1], 188, accuracy: 1)
     }
 
     func testOneStopDoublesLinearLight() throws {
@@ -87,6 +102,10 @@ final class SampleTests: XCTestCase {
                 let upright = correlation(ours, camera), upsideDown = correlation(ours.reversed(), camera)
                 let means = { (g: [SIMD3<Double>]) in g.reduce(.zero, +) / Double(g.count) }
                 print("  match \(upright), upside down \(upsideDown), mean ours \(means(ours)), camera \(means(camera))")
+                let difference = zip(ours, camera).map { a, b in (0..<3).map { abs(a[$0] - b[$0]) }.reduce(0, +) / 3 }
+                let chroma = { (g: [SIMD3<Double>]) in g.map { $0.max() - $0.min() }.reduce(0, +) / Double(g.count) }
+                print("  difference \(difference.reduce(0, +) / Double(difference.count)),",
+                      "colour strength ours \(chroma(ours)), camera \(chroma(camera))")
                 XCTAssertGreaterThan(upright, 0.85, "\(file.lastPathComponent) \(decoder.kind)")
                 XCTAssertGreaterThan(upright, upsideDown, "\(file.lastPathComponent) \(decoder.kind)")
             }

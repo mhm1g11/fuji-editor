@@ -35,6 +35,7 @@ public final class Renderer: @unchecked Sendable {
         var toOutput: simd_float3x3
         var offset: SIMD2<UInt32>
         var scale: SIMD2<Float>
+        var cameraTone: UInt32
     }
 
     public init() throws {
@@ -55,7 +56,7 @@ public final class Renderer: @unchecked Sendable {
                        offset: SIMD2<UInt32> = .zero, scale: SIMD2<Float> = .one, in buffer: MTLCommandBuffer) {
         guard let encoder = buffer.makeComputeCommandEncoder() else { return }
         var params = Params(adjust: ColorMath.adjustment(settings), toOutput: space.fromRec2020,
-                            offset: offset, scale: scale)
+                            offset: offset, scale: scale, cameraTone: settings.toneCurve == .camera ? 1 : 0)
         encoder.setComputePipelineState(pipeline)
         encoder.setTexture(source, index: 0)
         encoder.setTexture(output, index: 1)
