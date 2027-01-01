@@ -297,7 +297,7 @@ extension RenderTests {
     func testLivePaintingEqualsRedrawing() throws {
         let r = try renderer()
         let points = (0..<40).map { Point(0.1 + Double($0) * 0.02, 0.5 + 0.2 * sin(Double($0) / 5)) }
-        let first = Stroke(points: points, radius: 0.06, hardness: 0.2, flow: 0.3, opacity: 0.8)
+        let first = Stroke(points: points, radius: 0.06, hardness: 0.2, flow: 0.6, opacity: 0.8)
         let second = Stroke(points: points.reversed().dropLast(10), radius: 0.04, flow: 0.5, erases: true)
         let live = try MaskPainter(r, width: 300, height: 200), fresh = try MaskPainter(r, width: 300, height: 200)
         for n in stride(from: 1, through: 40, by: 3) {

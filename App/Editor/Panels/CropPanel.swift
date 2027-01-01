@@ -13,10 +13,10 @@ struct CropPanel: View {
                 set: { change(aspect: $0) })) { $0.title }
             ValueSlider(title: "Straighten", value: Binding(
                 get: { model.settings.geometry.straighten }, set: { straighten($0) }),
-                range: -45...45, format: "%+.1f°") {
+                range: -45...45, format: "%+.1f°", onCommit: {
                     start = nil
                     model.commit()
-                }
+                })
                 .padding(.horizontal)
             HStack {
                 action("Rotate", "rotate.right") { $0.turn() }
