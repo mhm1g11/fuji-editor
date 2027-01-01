@@ -163,4 +163,28 @@ public struct Geometry: Codable, Equatable, Sendable {
         straighten = -straighten
         crop.x = 1 - crop.x - crop.width
     }
+
+    /// Moves the crop as far towards `target` as the edges of the photo allow.
+    public mutating func approach(_ target: CropRect, width: Double, height: Double) {
+        let start = crop
+        func blend(_ t: Double, x: Bool, y: Bool) -> CropRect {
+            CropRect(x: start.x + (x ? t : 0) * (target.x - start.x), y: start.y + (y ? t : 0) * (target.y - start.y),
+                     width: start.width + t * (target.width - start.width),
+                     height: start.height + t * (target.height - start.height))
+        }
+        // When only the position changes, the crop can slide along an edge.
+        let slides = target.width == start.width && target.height == start.height
+        for (x, y) in slides ? [(true, true), (true, false), (false, true)] : [(true, true)] {
+            var low = 0.0, high = 1.0
+            crop = blend(1, x: x, y: y)
+            if fits(width: width, height: height) { return }
+            for _ in 0..<12 {
+                let middle = (low + high) / 2
+                crop = blend(middle, x: x, y: y)
+                if fits(width: width, height: height) { low = middle } else { high = middle }
+            }
+            crop = blend(low, x: x, y: y)
+            if low > 0.01 { return }
+        }
+    }
 }

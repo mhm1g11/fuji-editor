@@ -4,7 +4,7 @@ import PackageDescription
 let package = Package(
     name: "EditorKit",
     platforms: [.iOS("26.0"), .macOS("14.0")],
-    products: [.library(name: "EditorKit", targets: ["EditModel", "RawDecoding", "RenderEngine", "Exporting"])],
+    products: [.library(name: "EditorKit", targets: ["EditModel", "RawDecoding", "RenderEngine", "Exporting", "Presets"])],
     targets: [
         .target(name: "EditModel"),
         .target(
@@ -27,7 +27,8 @@ let package = Package(
         .target(name: "RawDecoding", dependencies: ["CLibRaw"]),
         .target(name: "RenderEngine", dependencies: ["EditModel"]),
         .target(name: "Exporting", dependencies: ["EditModel", "RenderEngine"]),
-        .testTarget(name: "EditorKitTests", dependencies: ["EditModel", "CLibRaw", "RawDecoding", "RenderEngine", "Exporting"]),
+        .target(name: "Presets", dependencies: ["EditModel"]),
+        .testTarget(name: "EditorKitTests", dependencies: ["EditModel", "CLibRaw", "RawDecoding", "RenderEngine", "Exporting", "Presets"]),
     ],
     cxxLanguageStandard: .cxx17
 )
