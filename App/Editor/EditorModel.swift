@@ -65,6 +65,7 @@ final class EditorModel {
         didSet { UserDefaults.standard.set(try? JSONEncoder().encode(exportOptions), forKey: "exportOptions") }
     }
 
+    let exportFolder = ExportFolder()
     let renderer: Renderer?
     private var rawURL: URL?
     private var committed = EditSettings()
@@ -361,6 +362,19 @@ final class EditorModel {
         defer { try? FileManager.default.removeItem(at: file) }
         do {
             try await Self.saveToPhotos(file)
+            return true
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    func exportToFolder() async -> Bool {
+        guard let folder = exportFolder.url, let file = await makeJPEG() else { return false }
+        defer { try? FileManager.default.removeItem(at: file) }
+        do {
+            // Not on the main thread, because iCloud Drive can take a while.
+            try await Task.detached { try ExportFolder.add(file, to: folder) }.value
             return true
         } catch {
             errorMessage = error.localizedDescription

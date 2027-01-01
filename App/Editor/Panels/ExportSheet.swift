@@ -1,11 +1,11 @@
 import Exporting
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct ExportSheet: View {
     @Bindable var model: EditorModel
     @Environment(\.dismiss) private var dismiss
-    @State private var file: URL?
-    @State private var isMoving = false
+    @State private var isChoosing = false
     @State private var isSaved = false
 
     var body: some View {
@@ -30,11 +30,13 @@ struct ExportSheet: View {
                     Button("Save to Photos", systemImage: "photo") {
                         Task { isSaved = await model.exportToPhotos() }
                     }
-                    Button("Save to Files", systemImage: "folder") {
-                        Task {
-                            file = await model.makeJPEG()
-                            isMoving = file != nil
+                    if let folder = model.exportFolder.url {
+                        Button("Save to “\(folder.lastPathComponent)”", systemImage: "folder") {
+                            if model.exportFolder.isReachable { saveToFolder() } else { isChoosing = true }
                         }
+                        Button("Save to another folder", systemImage: "folder.badge.plus") { isChoosing = true }
+                    } else {
+                        Button("Save to Files", systemImage: "folder") { isChoosing = true }
                     }
                 }
             }
@@ -50,12 +52,22 @@ struct ExportSheet: View {
         .interactiveDismissDisabled(model.isBusy)
         .onChange(of: model.exportOptions) { isSaved = false }
         .onDisappear { model.errorMessage = nil }
-        .fileMover(isPresented: $isMoving, file: file) { result in
+        .fileImporter(isPresented: $isChoosing, allowedContentTypes: [.folder]) { result in
             switch result {
-            case .success: isSaved = true
+            case .success(let folder):
+                model.exportFolder.choose(folder)
+                saveToFolder()
             case .failure(let error): model.errorMessage = error.localizedDescription
             }
         }
+        .fileDialogDefaultDirectory(model.exportFolder.url)
+        .fileDialogConfirmationLabel("Save here")
+    }
+
+    private func saveToFolder() {
+        isSaved = false
+        model.errorMessage = nil
+        Task { isSaved = await model.exportToFolder() }
     }
 
     @ViewBuilder private var status: some View {

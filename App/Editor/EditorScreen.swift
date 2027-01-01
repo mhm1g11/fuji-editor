@@ -8,6 +8,7 @@ struct EditorScreen: View {
     @State private var library = PresetLibrary()
     @State private var thumbnails = PresetThumbnails()
     @State private var isImporting = false
+    @State private var importFolder = ImportFolder.url
     @State private var isExporting = false
 
     private var rawTypes: [UTType] {
@@ -36,11 +37,19 @@ struct EditorScreen: View {
             .disabled(model.isBusy)
         }
         .tint(.white)
-        .fileImporter(isPresented: $isImporting, allowedContentTypes: rawTypes) { result in
-            switch result {
-            case .success(let url): Task { await model.open(url) }
-            case .failure(let error): model.errorMessage = error.localizedDescription
-            }
+        .background {
+            // On its own, so that the picker for presets does not start in the folder of the photos.
+            Color.clear
+                .fileImporter(isPresented: $isImporting, allowedContentTypes: rawTypes) { result in
+                    switch result {
+                    case .success(let url):
+                        ImportFolder.remember(folderOf: url)
+                        importFolder = ImportFolder.url
+                        Task { await model.open(url) }
+                    case .failure(let error): model.errorMessage = error.localizedDescription
+                    }
+                }
+                .fileDialogDefaultDirectory(importFolder)
         }
         .sheet(isPresented: $isExporting) { ExportSheet(model: model) }
         .alert("Something went wrong", isPresented: Binding(
