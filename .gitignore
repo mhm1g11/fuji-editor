@@ -6,4 +6,5 @@ DerivedData/
 *.ipa
 xcuserdata/
 Samples/
+*.[Rr][Aa][Ff]
 Config/Local.xcconfig
