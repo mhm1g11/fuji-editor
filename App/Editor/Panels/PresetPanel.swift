@@ -80,8 +80,18 @@ final class PresetLibrary {
                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }
                 do {
                     let data = try Data(contentsOf: url)
-                    if url.pathExtension.lowercased() == "json" {
+                    let kind = url.pathExtension.lowercased()
+                    if kind == "json" {
                         try store.save(Preset.read(data))
+                    } else if kind == "lcpreset" {
+                        let result = try LightCraftImporter.read(data, fileName: url.lastPathComponent)
+                        for preset in result.presets { try store.save(preset) }
+                        report.append("\(result.presets.count) presets were imported.")
+                        if !result.skipped.isEmpty {
+                            report.append("Some of them have settings that this app does not have:\n" + result.skipped.map {
+                                $0.presets.count == 1 ? "\($0.setting) in \($0.presets[0])" : "\($0.setting) in \($0.presets.count) presets"
+                            }.joined(separator: "\n"))
+                        }
                     } else {
                         let result = try LightroomImporter.read(data, fileName: url.lastPathComponent)
                         try store.save(result.preset)
@@ -168,7 +178,7 @@ struct PresetPanel: View {
                 ChipRow(choices: [Self.all, Self.favorites] + library.categories, selection: $filter) { $0 }
                 Menu("Preset options", systemImage: "ellipsis.circle") {
                     Button("Save this edit as a preset", systemImage: "plus") { newPreset() }
-                    Button("Import presets or Lightroom XMP", systemImage: "square.and.arrow.down") { pick(folder: false) }
+                    Button("Import presets", systemImage: "square.and.arrow.down") { pick(folder: false) }
                     Section(library.folderName.map { "Shared folder: \($0)" } ?? "Shared folder") {
                         if library.folderName != nil {
                             Button("Sync now", systemImage: "arrow.triangle.2.circlepath") { library.sync() }
@@ -209,7 +219,7 @@ struct PresetPanel: View {
         .sheet(item: $editing) { PresetForm(draft: $0, categories: library.categories, onSave: finish) }
         .fileImporter(isPresented: $isPicking,
                       allowedContentTypes: picksFolder ? [.folder]
-                          : [.json, .xml, UTType(filenameExtension: "xmp")].compactMap { $0 },
+                          : [.json, .xml, UTType(filenameExtension: "xmp"), UTType(filenameExtension: "lcpreset")].compactMap { $0 },
                       allowsMultipleSelection: !picksFolder) { result in
             switch result {
             case .success(let urls):
@@ -293,11 +303,12 @@ struct PresetPanel: View {
         var geometry: Geometry
         /// Presets leave these as they are, so they change the thumbnails.
         var perPhoto: [Double]
+        var filter: String
     }
 
     private var thumbnailKey: Key {
         Key(photo: model.image.map { ObjectIdentifier($0.texture) }, presets: library.presets, geometry: model.settings.geometry,
-            perPhoto: Preset.perPhoto.map { model.settings.values[$0] })
+            perPhoto: Preset.perPhoto.map { model.settings.values[$0] }, filter: filter)
     }
 
     /// Small renders of this photo with each preset, without the masks.
@@ -305,10 +316,13 @@ struct PresetPanel: View {
         guard let image = model.image, let renderer = model.renderer else { return }
         var base = model.settings
         base.masks = []
+        if base.geometry.aspect == .whiteSquare { base.geometry.aspect = .free }
         let cropped = base.geometry.croppedSize(width: model.imageSize.width, height: model.imageSize.height)
         let scale = 360 / min(cropped.width, cropped.height)
         let size = (width: max(1, Int(cropped.width * scale)), height: max(1, Int(cropped.height * scale)))
-        for preset in library.presets {
+        // The ones on screen come first.
+        let first = shown, ids = Set(first.map(\.id))
+        for preset in first + library.presets.filter({ !ids.contains($0.id) }) {
             let settings = preset.applied(to: base)
             let result = await Task.detached {
                 try? renderer.renderImage(image, settings: settings, space: .sRGB, size: size)

@@ -44,7 +44,8 @@ public struct AppleDecoder: RawDecoder {
         // CIRAWFilter can return an empty image for a camera mode it does not support.
         guard !isBlank(texture) else { throw RawError.blank }
         return LinearImage(texture: texture, decoder: .apple,
-                           version: "Apple RAW \(filter.decoderVersion.rawValue)", warnings: [])
+                           version: "Apple RAW \(filter.decoderVersion.rawValue)", warnings: [],
+                           scale: Double(filter.scaleFactor), cameraJPEG: cameraJPEG(in: url))
     }
 
     private func isBlank(_ texture: MTLTexture) -> Bool {

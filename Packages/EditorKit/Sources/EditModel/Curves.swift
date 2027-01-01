@@ -43,6 +43,7 @@ public struct Curves: Codable, Equatable, Sendable {
     }
 
     /// The value of a curve at `x`. Smooth, and never overshoots between two points.
+    /// The same curve as in CLook, which makes the tables for the photo.
     public static func evaluate(_ points: [CurvePoint], at x: Double) -> Double {
         let p = points.sorted { $0.x < $1.x }
         guard let first = p.first, let last = p.last, p.count > 1 else { return x }
@@ -50,17 +51,22 @@ public struct Curves: Codable, Equatable, Sendable {
         if x >= last.x { return last.y }
         // Monotone cubic interpolation after Fritsch and Carlson.
         let slopes = zip(p, p.dropFirst()).map { ($1.y - $0.y) / max($1.x - $0.x, 1e-6) }
-        func tangent(_ i: Int) -> Double {
-            if i == 0 { return slopes[0] }
-            if i == p.count - 1 { return slopes[i - 1] }
-            let a = slopes[i - 1], b = slopes[i]
-            return a * b <= 0 ? 0 : 2 * a * b / (a + b)
+        var tangents = slopes + [slopes[slopes.count - 1]]
+        for i in slopes.indices.dropFirst() {
+            tangents[i] = slopes[i - 1] * slopes[i] <= 0 ? 0 : (slopes[i - 1] + slopes[i]) / 2
+        }
+        for i in slopes.indices {
+            let length = (tangents[i] * tangents[i] + tangents[i + 1] * tangents[i + 1]).squareRoot(), limit = 3 * abs(slopes[i])
+            if length > limit {
+                tangents[i] *= limit / length
+                tangents[i + 1] *= limit / length
+            }
         }
         let i = p.lastIndex { $0.x <= x } ?? 0
         let h = max(p[i + 1].x - p[i].x, 1e-6), t = (x - p[i].x) / h
         let t2 = t * t, t3 = t2 * t
-        let y = (2 * t3 - 3 * t2 + 1) * p[i].y + (t3 - 2 * t2 + t) * h * tangent(i)
-            + (3 * t2 - 2 * t3) * p[i + 1].y + (t3 - t2) * h * tangent(i + 1)
+        let y = (2 * t3 - 3 * t2 + 1) * p[i].y + (t3 - 2 * t2 + t) * h * tangents[i]
+            + (3 * t2 - 2 * t3) * p[i + 1].y + (t3 - t2) * h * tangents[i + 1]
         return min(max(y, 0), 1)
     }
 }

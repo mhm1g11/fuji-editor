@@ -1,3 +1,4 @@
+import CLook
 import CoreGraphics
 import EditModel
 import Foundation
@@ -9,9 +10,8 @@ public enum OutputSpace: Sendable {
     public var cgColorSpace: CGColorSpace {
         CGColorSpace(name: self == .sRGB ? CGColorSpace.sRGB : CGColorSpace.displayP3)!
     }
-    var fromRec2020: simd_float3x3 {
-        (self == .sRGB ? ColorMath.sRGBToXYZ : ColorMath.p3ToXYZ).inverse * ColorMath.rec2020ToXYZ
-    }
+    var toXYZ: simd_float3x3 { self == .sRGB ? ColorMath.sRGBToXYZ : ColorMath.p3ToXYZ }
+    var fromRec2020: simd_float3x3 { toXYZ.inverse * ColorMath.rec2020ToXYZ }
 }
 
 public enum RenderError: LocalizedError {
@@ -22,13 +22,6 @@ public enum RenderError: LocalizedError {
         case .failed(let message): "Rendering failed. \(message)"
         }
     }
-}
-
-/// A decoded photo with the small maps that some adjustments need.
-public struct PreparedImage: @unchecked Sendable {
-    public let texture: MTLTexture
-    let maps: MTLTexture
-    let airlight: SIMD3<Float>
 }
 
 /// Working memory of one view or one export. Not shared between threads.
@@ -49,36 +42,33 @@ public final class Renderer: @unchecked Sendable {
     private static let maskStride = 16
 
     private struct Params {
-        var toOutput: simd_float3x3
-        var toCone: simd_float3x3
-        var fromCone: simd_float3x3
-        var toLMS: simd_float3x3
-        var fromLMS: simd_float3x3
-        var airlight: SIMD4<Float>
-        var grade: (SIMD4<Float>, SIMD4<Float>, SIMD4<Float>)
-        var origin: SIMD2<Float>
-        var axisX: SIMD2<Float>
-        var axisY: SIMD2<Float>
-        var frame: SIMD2<Float>
-        var offset: SIMD2<Float>
-        var pixelScale: Float
-        var sharpening: Float
-        var noiseReduction: Float
-        var grain: Float
-        var grainSize: Float
-        var vignette: Float
-        var cameraTone: UInt32
-        var hasCurves: UInt32
-        var hasMixer: UInt32
-        var maskCount: UInt32
+        var toOutput, cameraMatrix, whiteBalance, calibration: simd_float3x3
+        var toProPhoto, fromProPhoto, toLMS, fromLMS, toSRGB: simd_float3x3
+        var outputLuma: SIMD4<Float>
+        var sharpenWeights: (SIMD4<Float>, SIMD4<Float>)
+        var paper: SIMD4<Float>
+        var origin, axisX, axisY, frame, offset, grainScale, chromaNeed, lightWeight, range: SIMD2<Float>
+        var airlight, pixelScale, sharpening, sharpenMasking, noiseReduction, texture, shadowTint, skinHue: Float
+        var grain, grainCell, vignette: Float
+        var hasCamera, hasCameraTable, hasChroma, hasCalibration, hasMixer, hasCurves, wheelCount, maskCount: UInt32
         var overlay: Int32
     }
+
+    private let toProPhoto, fromProPhoto, toLMS, fromLMS: simd_float3x3
+    private let skinHue = look_skin_hue()
+    private let grainTiles = GrainTiles()
 
     public init() throws {
         guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else {
             throw RenderError.noGPU
         }
         self.device = device
+        var a = [Float](repeating: 0, count: 9), b = a, c = a, d = a
+        look_matrices(&a, &b, &c, &d)
+        toProPhoto = simd_float3x3(values: a)
+        fromProPhoto = simd_float3x3(values: b)
+        toLMS = simd_float3x3(values: c)
+        fromLMS = simd_float3x3(values: d)
         self.queue = queue
         let library = try device.makeLibrary(source: shaderSource, options: nil)
         func pipeline(_ name: String) throws -> MTLComputePipelineState {
@@ -119,11 +109,16 @@ public final class Renderer: @unchecked Sendable {
                                      threadsPerThreadgroup: MTLSize(width: w, height: 8, depth: 1))
     }
 
-    /// Measures local brightness and haze. Needed once for each decoded photo.
-    public func prepare(_ source: MTLTexture) throws -> PreparedImage {
-        let scale = min(1, 512 / Double(max(source.width, source.height)))
-        let w = max(1, Int((Double(source.width) * scale).rounded()))
-        let h = max(1, Int((Double(source.height) * scale).rounded()))
+    /// Measures the photo. Needed once after each decode.
+    /// - Parameters:
+    ///   - camera: The JPEG that the camera made of the same photo, to match its colours.
+    ///   - look: The look from an earlier decode of the same photo, so that preview and export are equal.
+    ///   - scale: Pixels of `source` for each pixel of the sensor, along an edge.
+    public func prepare(_ source: MTLTexture, camera: CGImage? = nil, look: CameraLook? = nil,
+                        scale: Double = 1) throws -> PreparedImage {
+        let shrinking = min(1, 768 / Double(max(source.width, source.height)))
+        let w = max(1, Int((Double(source.width) * shrinking).rounded()))
+        let h = max(1, Int((Double(source.height) * shrinking).rounded()))
         let small = try makeTexture(.rgba32Float, w, h)
         guard let buffer = queue.makeCommandBuffer(), let encoder = buffer.makeComputeCommandEncoder() else {
             throw RenderError.failed("No command buffer.")
@@ -138,19 +133,15 @@ public final class Renderer: @unchecked Sendable {
 
         var pixels = [SIMD4<Float>](repeating: .zero, count: w * h)
         small.getBytes(&pixels, bytesPerRow: w * 16, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
-        let result = LightMaps(source: pixels, width: w, height: h)
-        let maps = try makeTexture(.rgba16Float, w, h)
-        let half = result.pixels.map { Float16($0) }
-        half.withUnsafeBytes {
-            maps.replace(region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: w * 8)
-        }
-        return PreparedImage(texture: source, maps: maps, airlight: result.airlight)
+        return try PreparedImage(texture: source, small: pixels, width: w, height: h,
+                                 look: look ?? CameraLook(pixels: pixels, width: w, height: h, camera: camera), scale: scale)
     }
 
     /// Draws part of the edited photo into `output`.
     /// - Parameters:
     ///   - frame: Size of the whole cropped photo in output pixels.
-    ///   - offset: Position of `output` within that frame. Pixels outside the photo turn black.
+    ///   - offset: Position of `output` within that frame. Pixels outside the photo turn black,
+    ///     or white on the paper of a white square.
     ///   - masks: Textures from a `MaskPainter` that has drawn `settings.masks`.
     ///   - overlay: Index of a mask to show in red.
     public func encode(_ image: PreparedImage, to output: MTLTexture, settings: EditSettings, space: OutputSpace,
@@ -162,19 +153,11 @@ public final class Renderer: @unchecked Sendable {
             scratch.tile = nil
             scratch.tile = try makeTexture(.rgba16Float, w, h, storage: .private)
         }
-        guard let tile = scratch.tile, let encoder = buffer.makeComputeCommandEncoder() else {
-            throw RenderError.failed("No command buffer.")
-        }
         let values = settings.values
         func amount(_ parameter: Parameter) -> Float { Float(values[parameter] / 100) }
         func shaderValue(_ parameter: Parameter, in values: ParameterValues) -> Float {
             Float(parameter == .exposure ? values[parameter] : values[parameter] / 100)
         }
-        func tint(_ hue: Parameter, _ strength: Parameter) -> SIMD4<Float> {
-            let angle = Float(values[hue] * .pi / 180), s = amount(strength) * 0.1
-            return SIMD4(cos(angle) * s, sin(angle) * s, 0, 0)
-        }
-
         let size = (width: Double(image.texture.width), height: Double(image.texture.height))
         func corner(_ x: Double, _ y: Double) -> SIMD2<Float> {
             let p = settings.geometry.sourcePoint(Point(x, y), width: size.width, height: size.height)
@@ -183,6 +166,7 @@ public final class Renderer: @unchecked Sendable {
         let origin = corner(0, 0)
         let cropped = settings.geometry.croppedSize(width: size.width, height: size.height)
 
+        // Contrast, whites, blacks and white balance of the whole photo are in the tables and matrices.
         var global = Parameter.local.map { shaderValue($0, in: values) }
         let used = masks == nil ? [] : Array(settings.masks.prefix(EditSettings.maximumMasks))
         var local = [Float](repeating: 0, count: Self.maskStride * EditSettings.maximumMasks)
@@ -193,58 +177,86 @@ public final class Renderer: @unchecked Sendable {
             local[m * Self.maskStride + 12] = mask.isVisible ? 1 : 0
             local[m * Self.maskStride + 13] = mask.isInverted ? 1 : 0
         }
-        var mixer = MixerColor.allCases.map { SIMD4(amount($0.hue), amount($0.saturation), amount($0.luminance), 0) }
-        var curves = settings.curves.isNeutral ? [SIMD4<Float>.zero] : Self.table(settings.curves)
-        let grade = (tint(.shadowTintHue, .shadowTintAmount), tint(.midtoneTintHue, .midtoneTintAmount),
-                     tint(.highlightTintHue, .highlightTintAmount))
-        let hasMixer = mixer.contains { $0 != .zero } || [grade.0, grade.1, grade.2].contains { $0 != .zero }
 
-        let toCone = ColorMath.bradford * ColorMath.rec2020ToXYZ
-        let toLMS = ColorMath.xyzToLMS * ColorMath.rec2020ToXYZ
+        let isLinear = settings.toneCurve == .linear
+        let maps = try image.maps(for: settings), tables = try image.tables(for: settings), facts = tables.facts
+        let camera = image.look.values
+        let pixelScale = cropped.width / Double(max(frame.x, 1)), long = max(size.width, size.height)
+        // The grain belongs to the photo, so it looks the same at every export size.
+        let grainCell = Float(12000 * pixelScale / long)
+        let hasGrain = values[.grain] > 0 && grainCell < 500
+        let grain = try grainTiles.tile(size: values[.grainSize], roughness: 50 + values[.grainRoughness], device: device,
+                                        isNeeded: hasGrain)
+        var weights = [Float](repeating: 0, count: 8), sharpenGain: Float = 0
+        look_sharpening(Float(image.scale / pixelScale), &weights, &sharpenGain)
+        var paper = SIMD4<Float>.zero
+        if settings.geometry.aspect == .whiteSquare {
+            // One more pixel, because the frame can be a part of a pixel smaller than the output.
+            let reach = frame.max() / 2 + 1
+            paper = SIMD4(lowHalf: frame / 2 - reach, highHalf: frame / 2 + reach)
+        }
+        func flag(_ value: Int32) -> UInt32 { value != 0 ? 1 : 0 }
+
         var params = Params(
-            toOutput: space.fromRec2020, toCone: toCone, fromCone: toCone.inverse, toLMS: toLMS, fromLMS: toLMS.inverse,
-            airlight: SIMD4(image.airlight, 0), grade: grade,
+            toOutput: space.fromRec2020,
+            cameraMatrix: isLinear ? matrix_identity_float3x3 : simd_float3x3(tuple: camera.matrix),
+            whiteBalance: maps.whiteBalance, calibration: simd_float3x3(tuple: facts.calibration),
+            toProPhoto: toProPhoto, fromProPhoto: fromProPhoto, toLMS: toLMS, fromLMS: fromLMS,
+            toSRGB: OutputSpace.sRGB.fromRec2020, outputLuma: SIMD4(ColorMath.luma(space.toXYZ), 0),
+            sharpenWeights: (SIMD4(weights[0..<4]), SIMD4(weights[4..<8])), paper: paper,
             origin: origin, axisX: corner(1, 0) - origin, axisY: corner(0, 1) - origin, frame: frame, offset: offset,
-            pixelScale: Float(cropped.width) / max(frame.x, 1),
-            sharpening: amount(.sharpening), noiseReduction: amount(.noiseReduction),
-            grain: amount(.grain), grainSize: amount(.grainSize), vignette: amount(.vignette),
-            cameraTone: settings.toneCurve == .camera ? 1 : 0, hasCurves: settings.curves.isNeutral ? 0 : 1,
-            hasMixer: hasMixer ? 1 : 0, maskCount: UInt32(used.count),
+            grainScale: SIMD2(Float(size.width / long), Float(size.height / long)) * 12000,
+            chromaNeed: SIMD2(facts.chroma_need.0, facts.chroma_need.1),
+            lightWeight: SIMD2(facts.light_weight.0, facts.light_weight.1), range: SIMD2(maps.range.low, maps.range.high),
+            airlight: maps.range.airlight, pixelScale: Float(pixelScale),
+            sharpening: Float(values[.sharpening] / 150) * sharpenGain, sharpenMasking: amount(.sharpeningMask),
+            noiseReduction: amount(.noiseReduction),
+            // Smoothing acts weaker than sharpening of the same amount.
+            texture: amount(.texture) * (values[.texture] < 0 ? 0.67 : 1),
+            shadowTint: amount(.calibrationShadowTint), skinHue: skinHue,
+            grain: hasGrain ? look_grain_strength(Float(values[.grain]), Float(values[.grainSize]), Float(50 + values[.grainRoughness])) : 0,
+            grainCell: grainCell, vignette: amount(.vignette),
+            hasCamera: isLinear ? 0 : 1, hasCameraTable: isLinear ? 0 : flag(camera.has_table), hasChroma: flag(facts.has_chroma),
+            hasCalibration: flag(facts.has_calibration), hasMixer: flag(facts.has_mixer), hasCurves: flag(facts.has_curves),
+            wheelCount: UInt32(facts.wheel_count), maskCount: UInt32(used.count),
             overlay: Int32(overlay.flatMap { $0 < used.count ? $0 : nil } ?? -1))
 
+        guard let tile = scratch.tile, let encoder = buffer.makeComputeCommandEncoder() else {
+            throw RenderError.failed("No command buffer.")
+        }
         encoder.setBytes(&params, length: MemoryLayout<Params>.stride, index: 0)
         encoder.setTexture(image.texture, index: 0)
         encoder.setTexture(tile, index: 1)
+        encoder.setBuffer(image.cameraTable, offset: 0, index: 1)
         dispatch(encoder, resample, w, h)
 
         encoder.setTexture(tile, index: 0)
         encoder.setTexture(output, index: 1)
-        encoder.setTexture(image.maps, index: 2)
-        encoder.setTexture(masks ?? noMasks, index: 3)
+        encoder.setTexture(maps.tone, index: 2)
+        encoder.setTexture(maps.detail, index: 3)
+        encoder.setTexture(masks ?? noMasks, index: 4)
         encoder.setBytes(&global, length: global.count * 4, index: 1)
         encoder.setBytes(&local, length: local.count * 4, index: 2)
-        encoder.setBytes(&mixer, length: mixer.count * 16, index: 3)
-        encoder.setBytes(&curves, length: curves.count * 16, index: 4)
+        encoder.setBuffer(tables.buffer, offset: 0, index: 3)
+        encoder.setBuffer(grain.0, offset: 0, index: 4)
+        encoder.setBuffer(grain.1, offset: 0, index: 5)
         dispatch(encoder, develop, output.width, output.height)
         encoder.endEncoding()
     }
 
-    /// 256 steps, with the curve for all channels applied before the single ones.
-    private static func table(_ curves: Curves) -> [SIMD4<Float>] {
-        (0..<256).map { i in
-            let x = Curves.evaluate(curves.all, at: Double(i) / 255)
-            return SIMD4(Float(Curves.evaluate(curves.red, at: x)), Float(Curves.evaluate(curves.green, at: x)),
-                         Float(Curves.evaluate(curves.blue, at: x)), 0)
-        }
-    }
-
-    /// Renders the cropped photo at `width` by `height`, a strip of rows at a time, so only the
+    /// Renders the picture at `width` by `height`, a strip of rows at a time, so only the
     /// 8-bit result is held whole. Without a size, one output pixel is one source pixel.
     public func renderImage(_ image: PreparedImage, settings: EditSettings, space: OutputSpace,
                             size: (width: Int, height: Int)? = nil) throws -> CGImage {
-        let natural = settings.geometry.croppedSize(width: Double(image.texture.width), height: Double(image.texture.height))
+        let natural = settings.geometry.pictureSize(width: Double(image.texture.width), height: Double(image.texture.height))
         let width = size?.width ?? max(1, Int(natural.width.rounded()))
         let height = size?.height ?? max(1, Int(natural.height.rounded()))
+        // On a white square, the photo takes a part of the picture, at whole pixels.
+        let cropped = settings.geometry.croppedSize(width: Double(image.texture.width), height: Double(image.texture.height))
+        let scale = Double(width) / natural.width, isSquare = settings.geometry.aspect == .whiteSquare
+        let photoWidth = isSquare ? max(1, Int((cropped.width * scale).rounded())) : width
+        let photoHeight = isSquare ? max(1, Int((cropped.height * scale).rounded())) : height
+        let left = (width - photoWidth) / 2, top = (height - photoHeight) / 2
         let rows = 512
         let strip = try makeTexture(.rgba8Unorm, width, min(rows, height))
         guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
@@ -261,7 +273,7 @@ public final class Renderer: @unchecked Sendable {
         for y in stride(from: 0, to: height, by: rows) {
             guard let buffer = queue.makeCommandBuffer() else { throw RenderError.failed("No command buffer.") }
             try encode(image, to: strip, settings: settings, space: space,
-                       frame: SIMD2(Float(width), Float(height)), offset: SIMD2(0, Float(y)),
+                       frame: SIMD2(Float(photoWidth), Float(photoHeight)), offset: SIMD2(Float(-left), Float(y - top)),
                        masks: masks, scratch: scratch, in: buffer)
             buffer.commit()
             buffer.waitUntilCompleted()

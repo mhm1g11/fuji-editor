@@ -103,21 +103,34 @@ struct PhotoView: UIViewRepresentable {
 
         // MARK: Drawing
 
-        /// The crop tool shows the whole photo. All other tools show the cropped one.
+        /// A white square has no frame to drag, so the crop tool shows the finished picture.
+        private var showsCropFrame: Bool { tool == .crop && settings.geometry.aspect != .whiteSquare }
+
+        /// The crop frame lies over the whole photo. Otherwise only the cropped part shows.
         private var shownGeometry: Geometry {
             var geometry = settings.geometry
-            if tool == .crop { geometry.crop = CropRect() }
+            if showsCropFrame { geometry.crop = CropRect() }
             return geometry
         }
 
-        private func photoRect(in size: CGSize) -> CGRect {
+        /// Where the picture lies, with its white bars.
+        private func pictureRect(in size: CGSize) -> CGRect {
             guard let image else { return .zero }
-            let shown = shownGeometry.croppedSize(width: Double(image.texture.width), height: Double(image.texture.height))
+            let shown = shownGeometry.pictureSize(width: Double(image.texture.width), height: Double(image.texture.height))
             let fitted = PhotoLayout.fit(aspect: shown.width / shown.height, in: size,
-                                         inset: tool == .crop ? PhotoLayout.cropInset : 0)
+                                         inset: showsCropFrame ? PhotoLayout.cropInset : 0)
             let width = fitted.width * zoom, height = fitted.height * zoom
             return CGRect(x: size.width / 2 + pan.x - width / 2, y: size.height / 2 + pan.y - height / 2,
                           width: width, height: height)
+        }
+
+        /// Where the photo itself lies.
+        private func photoRect(in size: CGSize) -> CGRect {
+            let picture = pictureRect(in: size), source = model.imageSize
+            let photo = shownGeometry.croppedSize(width: source.width, height: source.height)
+            let whole = shownGeometry.pictureSize(width: source.width, height: source.height)
+            let width = picture.width * photo.width / whole.width, height = picture.height * photo.height / whole.height
+            return CGRect(x: picture.midX - width / 2, y: picture.midY - height / 2, width: width, height: height)
         }
 
         nonisolated func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
@@ -181,7 +194,7 @@ struct PhotoView: UIViewRepresentable {
         }
 
         private func limitPan(in view: UIView) {
-            let rect = photoRect(in: view.bounds.size)
+            let rect = pictureRect(in: view.bounds.size)
             let x = max(0, (rect.width - view.bounds.width) / 2), y = max(0, (rect.height - view.bounds.height) / 2)
             pan = CGPoint(x: min(max(pan.x, -x), x), y: min(max(pan.y, -y), y))
             view.setNeedsDisplay()

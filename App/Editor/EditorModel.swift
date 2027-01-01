@@ -215,10 +215,11 @@ final class EditorModel {
         do {
             let (linear, prepared) = try await Task.detached(priority: .userInitiated) {
                 let linear = try decoder.decode(rawURL, size: .preview(2560), device: renderer.device)
-                return (linear, try renderer.prepare(linear.texture))
+                return (linear, try renderer.prepare(linear.texture, camera: linear.cameraJPEG, scale: linear.scale))
             }.value
             image = prepared
-            status = ([Self.summary(linear, since: start)] + linear.warnings).joined(separator: "\n")
+            let notes = prepared.look.isFitted ? [] : ["The camera's look could not be measured, so a standard one is used."]
+            status = ([Self.summary(linear, since: start)] + linear.warnings + notes).joined(separator: "\n")
         } catch {
             status = ""
             errorMessage = error.localizedDescription
@@ -298,13 +299,13 @@ final class EditorModel {
         commit()
         isBusy = true
         defer { isBusy = false }
-        let decoder = makeDecoder(), settings = self.settings, options = exportOptions
+        let decoder = makeDecoder(), settings = self.settings, options = exportOptions, look = image?.look
         let file = URL.temporaryDirectory
             .appending(path: rawURL.deletingPathExtension().lastPathComponent).appendingPathExtension("jpg")
         do {
             try await Task.detached(priority: .userInitiated) {
                 let linear = try decoder.decode(rawURL, size: .full, device: renderer.device)
-                let prepared = try renderer.prepare(linear.texture)
+                let prepared = try renderer.prepare(linear.texture, camera: linear.cameraJPEG, look: look, scale: linear.scale)
                 try JPEGExporter.export(prepared, settings: settings, options: options, metadataFrom: rawURL,
                                         renderer: renderer, to: file)
             }.value
@@ -341,8 +342,8 @@ final class EditorModel {
         guard image != nil else { return nil }
         // The preview is smaller than the RAF, but has the same shape. LibRaw keeps a few more edge pixels.
         let size = imageSize, scale = (decoderKind == .apple ? 7728 : 7752) / max(size.width, size.height)
-        let cropped = settings.geometry.croppedSize(width: size.width * scale, height: size.height * scale)
-        return exportOptions.size.pixels(width: cropped.width, height: cropped.height)
+        let picture = settings.geometry.pictureSize(width: size.width * scale, height: size.height * scale)
+        return exportOptions.size.pixels(width: picture.width, height: picture.height)
     }
 }
 

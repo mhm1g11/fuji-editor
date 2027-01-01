@@ -91,13 +91,45 @@ final class PresetTests: XCTestCase {
         XCTAssertEqual(preset.values[.exposure], 0.35)
         XCTAssertEqual(preset.values[.contrast], -12)
         XCTAssertEqual(preset.values[.shadows], 40)
-        XCTAssertEqual(preset.values[.sharpening], 40)
+        XCTAssertEqual(preset.values[.sharpening], 60)
         XCTAssertEqual(preset.values[.hueBlue], -15)
-        XCTAssertEqual(preset.values[.shadowTintHue], 264)
+        XCTAssertEqual(preset.values[.shadowTintHue], 240)
+        XCTAssertEqual(preset.values[.curveShadows], -8)
         XCTAssertNil(preset.values.stored[.saturation])
         XCTAssertEqual(preset.curves?.all, [CurvePoint(0, 25.0 / 255), CurvePoint(1, 240.0 / 255)])
         XCTAssertEqual(preset.curves?.red, [])
-        XCTAssertEqual(result.skipped.count, 3, "\(result.skipped)")
+        XCTAssertEqual(result.skipped.count, 2, "\(result.skipped)")
         XCTAssertThrowsError(try LightroomImporter.read(Data("<a/>".utf8), fileName: "a.xmp"))
+    }
+
+    func testLightCraftPresets() throws {
+        let json = """
+        {"format": "lightcraft.preset", "version": 1, "presets": [
+          {"id": "one", "name": "Warm", "group": "Mine", "favorite": true, "settings": {
+            "wb": {"mode": "custom", "temp": 7000, "tint": 4}, "light": {"exposure": 0, "contrast": 12, "blacks": 0},
+            "mixer": {"aqua": {"hue": 10, "sat": -5, "lum": 3}}, "grain": {"amount": 20, "size": 40, "roughness": 65},
+            "curve": {"master": [{"x": 0, "y": 0.1}, {"x": 1, "y": 0.9}], "red": [{"x": 0, "y": 0}, {"x": 1, "y": 1}]},
+            "vignette": {"amount": -10, "midpoint": 30}, "detail": {"sharpen_amount": 43, "sharpen_radius": 1}}},
+          {"id": "two", "name": "Grey", "group": "", "settings": {"treatment": "bw", "light": {"contrast": 5},
+            "disabled_sections": ["light"]}}]}
+        """
+        let result = try LightCraftImporter.read(Data(json.utf8), fileName: "x.lcpreset")
+        XCTAssertEqual(result.presets.map(\.name), ["Warm", "Grey"])
+        let warm = result.presets[0], grey = result.presets[1]
+        XCTAssertEqual(warm.category, "Mine")
+        XCTAssertTrue(warm.isFavorite)
+        XCTAssertEqual(warm.values[.temperature], 1e6 / 6500 - 1e6 / 7000, accuracy: 1e-9)
+        XCTAssertEqual(warm.values[.tint], 4)
+        XCTAssertNil(warm.values.stored[.exposure])
+        XCTAssertEqual(warm.values.stored[.blacks], 0)
+        XCTAssertEqual([warm.values[.hueAqua], warm.values[.saturationAqua], warm.values[.luminanceAqua]], [10, -5, 3])
+        XCTAssertEqual([warm.values[.grainSize], warm.values[.grainRoughness], warm.values[.sharpening]], [40, 15, 43])
+        XCTAssertEqual(warm.curves?.all, [CurvePoint(0, 0.1), CurvePoint(1, 0.9)])
+        XCTAssertEqual(warm.curves?.red, [])
+        XCTAssertEqual(grey.values.stored, [.saturation: -100])
+        XCTAssertEqual(result.skipped.map(\.setting), ["Black and white mix", "Vignette shape"])
+        // A second import replaces the first.
+        XCTAssertEqual(try LightCraftImporter.read(Data(json.utf8), fileName: "x").presets.map(\.id), result.presets.map(\.id))
+        XCTAssertThrowsError(try LightCraftImporter.read(Data("{}".utf8), fileName: "a.lcpreset"))
     }
 }

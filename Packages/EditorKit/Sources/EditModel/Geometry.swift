@@ -23,13 +23,17 @@ public struct CropRect: Codable, Equatable, Sendable {
 }
 
 public enum CropAspect: String, CaseIterable, Codable, Sendable, Identifiable {
-    case free, original, square, fourFive, threeFour, sixteenNine
+    case free
+    /// The whole photo in the middle of a white square, with bars on two sides.
+    case whiteSquare
+    case square, original, fourFive, threeFour, sixteenNine
     public var id: String { rawValue }
     public var title: String {
         switch self {
         case .free: "Free"
+        case .whiteSquare: "White square"
         case .original: "3:2"
-        case .square: "1:1"
+        case .square: "1:1 crop"
         case .fourFive: "4:5"
         case .threeFour: "3:4"
         case .sixteenNine: "16:9"
@@ -38,7 +42,7 @@ public enum CropAspect: String, CaseIterable, Codable, Sendable, Identifiable {
     /// Long edge divided by short edge.
     var ratio: Double? {
         switch self {
-        case .free: nil
+        case .free, .whiteSquare: nil
         case .original: 3.0 / 2
         case .square: 1
         case .fourFive: 5.0 / 4
@@ -79,6 +83,12 @@ public struct Geometry: Codable, Equatable, Sendable {
     public func croppedSize(width: Double, height: Double) -> (width: Double, height: Double) {
         let turned = turnedSize(width: width, height: height)
         return (crop.width * turned.width, crop.height * turned.height)
+    }
+
+    /// Size of the finished picture in source pixels, with the white bars.
+    public func pictureSize(width: Double, height: Double) -> (width: Double, height: Double) {
+        let cropped = croppedSize(width: width, height: height), side = max(cropped.width, cropped.height)
+        return aspect == .whiteSquare ? (side, side) : cropped
     }
 
     /// Width divided by height that the crop is held to. Nil when it is free.

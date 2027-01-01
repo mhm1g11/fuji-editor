@@ -7,16 +7,21 @@ struct AdjustPanel: View {
     @State private var color = MixerColor.red
 
     enum Group: String, CaseIterable {
-        case light, color, curve, mixer, grading, effects, detail
+        case light, color, curve, curveSliders, mixer, grading, effects, detail, calibration
+
+        var title: String { self == .curveSliders ? "Curve sliders" : rawValue.capitalized }
 
         var parameters: [Parameter] {
             switch self {
             case .light: [.exposure, .contrast, .highlights, .shadows, .whites, .blacks]
             case .color: [.temperature, .tint, .vibrance, .saturation]
-            case .effects: [.clarity, .dehaze, .vignette, .grain, .grainSize]
-            case .detail: [.sharpening, .noiseReduction]
+            case .effects: [.texture, .clarity, .dehaze, .vignette, .grain, .grainSize, .grainRoughness]
+            case .detail: [.sharpening, .sharpeningMask, .noiseReduction]
+            case .calibration: [.calibrationShadowTint, .calibrationRedHue, .calibrationRedSaturation, .calibrationGreenHue,
+                                .calibrationGreenSaturation, .calibrationBlueHue, .calibrationBlueSaturation]
             case .grading: [.shadowTintAmount, .shadowTintHue, .midtoneTintAmount, .midtoneTintHue,
                             .highlightTintAmount, .highlightTintHue]
+            case .curveSliders: [.curveHighlights, .curveLights, .curveDarks, .curveShadows]
             case .curve, .mixer: []
             }
         }
@@ -24,7 +29,7 @@ struct AdjustPanel: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ChipRow(choices: Group.allCases, selection: $group) { $0.rawValue.capitalized }
+            ChipRow(choices: Group.allCases, selection: $group) { $0.title }
             if group == .curve {
                 CurveEditor(model: model)
             } else {
@@ -38,13 +43,13 @@ struct AdjustPanel: View {
                                                                          set: { model.settings.values[parameter] = $0 }),
                                             range: parameter.range, format: "%+.0f", onCommit: model.commit)
                             }
-                        } else {
-                            ParameterSliders(parameters: group.parameters, values: $model.settings.values,
-                                             onCommit: model.commit)
                         }
+                        ParameterSliders(parameters: group.parameters, values: $model.settings.values, onCommit: model.commit)
                     }
                     .padding(.horizontal)
                 }
+                .scrollIndicatorsFlash(trigger: group)
+                .scrollIndicatorsFlash(onAppear: true)
             }
         }
     }
@@ -86,6 +91,8 @@ struct CurveEditor: View {
     @State private var channel = CurveChannel.all
     @State private var active: Int?
 
+    /// Room for the end points.
+    private static let inset: CGFloat = 8
     private static let line = [CurvePoint(0, 0), CurvePoint(1, 1)]
     private var points: [CurvePoint] {
         let stored = model.settings.curves[channel]
@@ -117,7 +124,11 @@ struct CurveEditor: View {
             }
             GeometryReader { space in
                 let size = space.size
-                Canvas { context, _ in draw(context, size) }
+                Canvas { context, _ in
+                    var context = context
+                    context.translateBy(x: Self.inset, y: Self.inset)
+                    draw(context, CGSize(width: size.width - 2 * Self.inset, height: size.height - 2 * Self.inset))
+                }
                     .background(Color(white: 0.1))
                     .contentShape(.rect)
                     .gesture(DragGesture(minimumDistance: 0)
@@ -155,7 +166,8 @@ struct CurveEditor: View {
 
     private func drag(_ value: DragGesture.Value, in size: CGSize) {
         var list = points
-        let x = value.location.x / size.width, y = 1 - value.location.y / size.height
+        let x = (value.location.x - Self.inset) / (size.width - 2 * Self.inset)
+        let y = 1 - (value.location.y - Self.inset) / (size.height - 2 * Self.inset)
         if active == nil {
             let near = list.indices.min { abs(list[$0].x - x) < abs(list[$1].x - x) }
             if let near, abs(list[near].x - x) * size.width < 24 {

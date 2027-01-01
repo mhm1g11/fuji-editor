@@ -17,15 +17,18 @@ enum ColorMath {
         SIMD3(0.2289746, 0.6917385, 0.0792869),
         SIMD3(0.0000000, 0.0451134, 1.0439444),
     ])
-    static let bradford = simd_float3x3(rows: [
-        SIMD3(0.8951, 0.2664, -0.1614),
-        SIMD3(-0.7502, 1.7135, 0.0367),
-        SIMD3(0.0389, -0.0685, 1.0296),
-    ])
-    /// First step of Oklab.
-    static let xyzToLMS = simd_float3x3(rows: [
-        SIMD3(0.8189330101, 0.3618667424, -0.1288597137),
-        SIMD3(0.0329845436, 0.9293118715, 0.0361456387),
-        SIMD3(0.0482003018, 0.2643662691, 0.6338517070),
-    ])
+
+    /// Luminance of linear RGB, the middle row of the matrix to XYZ.
+    static func luma(_ toXYZ: simd_float3x3) -> SIMD3<Float> { SIMD3(toXYZ[0].y, toXYZ[1].y, toXYZ[2].y) }
+}
+
+extension simd_float3x3 {
+    /// From nine values, row by row.
+    init(values v: [Float]) {
+        self.init(rows: [SIMD3(v[0], v[1], v[2]), SIMD3(v[3], v[4], v[5]), SIMD3(v[6], v[7], v[8])])
+    }
+
+    init(tuple: (Float, Float, Float, Float, Float, Float, Float, Float, Float)) {
+        self.init(values: withUnsafeBytes(of: tuple) { Array($0.bindMemory(to: Float.self)) })
+    }
 }

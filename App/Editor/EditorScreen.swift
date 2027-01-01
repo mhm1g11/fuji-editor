@@ -82,7 +82,7 @@ struct EditorScreen: View {
             if let image = model.image, let renderer = model.renderer {
                 PhotoView(model: model, renderer: renderer, image: image, settings: model.settings, tool: model.tool,
                           isPainting: model.isPainting, overlay: overlay)
-                if model.tool == .crop { CropOverlay(model: model) }
+                if model.tool == .crop, model.settings.geometry.aspect != .whiteSquare { CropOverlay(model: model) }
             } else if !model.isBusy {
                 ContentUnavailableView {
                     Label("No photo open", systemImage: "camera.aperture")

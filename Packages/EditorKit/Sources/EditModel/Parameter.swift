@@ -5,7 +5,10 @@ public enum Parameter: String, CaseIterable, Codable, Sendable, Identifiable {
     case exposure, contrast, highlights, shadows, whites, blacks
     case temperature, tint, saturation, vibrance, clarity, dehaze
 
-    case sharpening, noiseReduction, grain, grainSize, vignette
+    case texture, sharpening, sharpeningMask, noiseReduction, vignette
+    /// Roughness counts from the middle of its scale.
+    case grain, grainSize, grainRoughness
+    case curveShadows, curveDarks, curveLights, curveHighlights
 
     case hueRed, hueOrange, hueYellow, hueGreen, hueAqua, hueBlue, huePurple, hueMagenta
     case saturationRed, saturationOrange, saturationYellow, saturationGreen
@@ -14,6 +17,9 @@ public enum Parameter: String, CaseIterable, Codable, Sendable, Identifiable {
     case luminanceAqua, luminanceBlue, luminancePurple, luminanceMagenta
 
     case shadowTintHue, shadowTintAmount, midtoneTintHue, midtoneTintAmount, highlightTintHue, highlightTintAmount
+
+    case calibrationShadowTint, calibrationRedHue, calibrationRedSaturation
+    case calibrationGreenHue, calibrationGreenSaturation, calibrationBlueHue, calibrationBlueSaturation
 
     public var id: String { rawValue }
 
@@ -24,7 +30,9 @@ public enum Parameter: String, CaseIterable, Codable, Sendable, Identifiable {
         switch self {
         case .exposure: -5...5
         case .shadowTintHue, .midtoneTintHue, .highlightTintHue: 0...360
-        case .sharpening, .noiseReduction, .grain, .grainSize,
+        case .sharpening: 0...150
+        case .grainRoughness: -50...50
+        case .sharpeningMask, .noiseReduction, .grain, .grainSize,
              .shadowTintAmount, .midtoneTintAmount, .highlightTintAmount: 0...100
         default: -100...100
         }
@@ -32,8 +40,21 @@ public enum Parameter: String, CaseIterable, Codable, Sendable, Identifiable {
 
     public var title: String {
         switch self {
+        case .sharpeningMask: "Only edges"
         case .noiseReduction: "Noise reduction"
         case .grainSize: "Grain size"
+        case .grainRoughness: "Roughness"
+        case .curveShadows: "Curve shadows"
+        case .curveDarks: "Curve darks"
+        case .curveLights: "Curve lights"
+        case .curveHighlights: "Curve highlights"
+        case .calibrationShadowTint: "Tint in shadows"
+        case .calibrationRedHue: "Red hue"
+        case .calibrationRedSaturation: "Red saturation"
+        case .calibrationGreenHue: "Green hue"
+        case .calibrationGreenSaturation: "Green saturation"
+        case .calibrationBlueHue: "Blue hue"
+        case .calibrationBlueSaturation: "Blue saturation"
         case .shadowTintHue: "Shadow hue"
         case .shadowTintAmount: "Shadow tint"
         case .midtoneTintHue: "Midtone hue"

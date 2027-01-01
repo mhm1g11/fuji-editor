@@ -25,7 +25,9 @@ let package = Package(
             ]
         ),
         .target(name: "RawDecoding", dependencies: ["CLibRaw"]),
-        .target(name: "RenderEngine", dependencies: ["EditModel"]),
+        // The camera look and the slider models, ported from LightCraft.
+        .target(name: "CLook", cxxSettings: [.unsafeFlags(["-O2"], .when(configuration: .debug))]),
+        .target(name: "RenderEngine", dependencies: ["EditModel", "CLook"]),
         .target(name: "Exporting", dependencies: ["EditModel", "RenderEngine"]),
         .target(name: "Presets", dependencies: ["EditModel"]),
         .testTarget(name: "EditorKitTests", dependencies: ["EditModel", "CLibRaw", "RawDecoding", "RenderEngine", "Exporting", "Presets"]),

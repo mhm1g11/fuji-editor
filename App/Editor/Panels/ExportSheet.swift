@@ -24,7 +24,7 @@ struct ExportSheet: View {
                     }
                     Toggle("Keep location", isOn: $model.exportOptions.keepsLocation).tint(.green)
                 } footer: {
-                    Text("2048 px is the long edge. A square crop gives 2048 × 2048.")
+                    Text("2048 px is the long edge. A square gives 2048 × 2048.")
                 }
                 Section {
                     Button("Save to Photos", systemImage: "photo") {

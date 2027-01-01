@@ -20,7 +20,7 @@ public enum ExportSize: String, CaseIterable, Codable, Sendable, Identifiable {
         }
     }
 
-    /// Output pixels for a crop of this size in source pixels.
+    /// Output pixels for a picture of this size in source pixels.
     public func pixels(width: Double, height: Double) -> (width: Int, height: Int) {
         let scale: Double
         switch self {
@@ -43,11 +43,11 @@ public struct ExportOptions: Codable, Equatable, Sendable {
 }
 
 public enum JPEGExporter {
-    /// Writes an sRGB JPEG of the cropped photo with the camera's metadata.
+    /// Writes an sRGB JPEG of the finished picture with the camera's metadata.
     public static func export(_ image: PreparedImage, settings: EditSettings, options: ExportOptions,
                               metadataFrom raw: URL, renderer: Renderer, to url: URL) throws {
-        let cropped = settings.geometry.croppedSize(width: Double(image.texture.width), height: Double(image.texture.height))
-        let size = options.size.pixels(width: cropped.width, height: cropped.height)
+        let picture = settings.geometry.pictureSize(width: Double(image.texture.width), height: Double(image.texture.height))
+        let size = options.size.pixels(width: picture.width, height: picture.height)
         let result = try renderer.renderImage(image, settings: settings, space: .sRGB, size: size)
         guard let destination = CGImageDestinationCreateWithURL(
             url as CFURL, UTType.jpeg.identifier as CFString, 1, nil) else { throw ExportError.writeFailed }

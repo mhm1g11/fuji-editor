@@ -2,7 +2,7 @@ import EditModel
 import Foundation
 
 /// Reads a Lightroom preset (XMP). Values carry over, but the look is only close,
-/// because Adobe does not publish its formulas.
+/// because Adobe does not publish its formulas. LightCraft's, which this app uses, come near.
 public enum LightroomImporter {
     public struct Result: Sendable {
         public var preset: Preset
@@ -42,8 +42,7 @@ public enum LightroomImporter {
             stored[color.saturation] = take("SaturationAdjustment" + name)
             stored[color.luminance] = take("LuminanceAdjustment" + name)
         }
-        // Lightroom's sharpening runs to 150.
-        stored[.sharpening] = take("Sharpness").map { $0 / 1.5 }
+        stored[.grainRoughness] = take("GrainFrequency").map { $0 - 50 }
         let tints: [(String, Parameter, String, Parameter)] = [
             ("SplitToningShadowHue", .shadowTintHue, "SplitToningShadowSaturation", .shadowTintAmount),
             ("ColorGradeMidtoneHue", .midtoneTintHue, "ColorGradeMidtoneSat", .midtoneTintAmount),
@@ -53,7 +52,7 @@ public enum LightroomImporter {
             let angle = take(hueName)
             guard let strength = take(amountName) else { continue }
             stored[amount] = strength
-            stored[hue] = perceptualHue(angle ?? 0)
+            stored[hue] = angle ?? 0
         }
         let grey = [settings.removeValue(forKey: "ConvertToGrayscale"), settings.removeValue(forKey: "Treatment")]
         if grey.contains(where: { $0?.lowercased() == "true" || $0 == "Black & White" }) { stored[.saturation] = -100 }
@@ -89,7 +88,12 @@ public enum LightroomImporter {
         ("Dehaze", .dehaze), ("Vibrance", .vibrance), ("Saturation", .saturation),
         ("IncrementalTemperature", .temperature), ("IncrementalTint", .tint),
         ("LuminanceSmoothing", .noiseReduction), ("GrainAmount", .grain), ("GrainSize", .grainSize),
-        ("PostCropVignetteAmount", .vignette),
+        ("PostCropVignetteAmount", .vignette), ("Texture", .texture), ("Sharpness", .sharpening),
+        ("SharpenEdgeMasking", .sharpeningMask), ("ParametricShadows", .curveShadows), ("ParametricDarks", .curveDarks),
+        ("ParametricLights", .curveLights), ("ParametricHighlights", .curveHighlights), ("ShadowTint", .calibrationShadowTint),
+        ("RedHue", .calibrationRedHue), ("RedSaturation", .calibrationRedSaturation), ("GreenHue", .calibrationGreenHue),
+        ("GreenSaturation", .calibrationGreenSaturation), ("BlueHue", .calibrationBlueHue),
+        ("BlueSaturation", .calibrationBlueSaturation),
     ]
 
     /// Facts about the file and details that do nothing without their main setting.
@@ -97,8 +101,8 @@ public enum LightroomImporter {
         "Name", "ShortName", "SortName", "Group", "Description", "PresetType", "Cluster", "UUID", "Version", "ProcessVersion",
         "Copyright", "ContactInfo", "CameraModelRestriction", "HasSettings", "HasCrop", "AlreadyApplied", "RawFileName",
         "ToneCurveName2012", "ToneCurveName", "CompatibleVersion", "RequiresRGBTables", "ShowInPresets",
-        "ShowInQuickActions", "WhiteBalance", "AutoLateralCA", "GrainFrequency", "SharpenRadius", "SharpenDetail",
-        "SharpenEdgeMasking", "LuminanceNoiseReductionDetail", "LuminanceNoiseReductionContrast", "ColorNoiseReduction",
+        "ShowInQuickActions", "WhiteBalance", "AutoLateralCA", "SharpenRadius", "SharpenDetail",
+        "LuminanceNoiseReductionDetail", "LuminanceNoiseReductionContrast", "ColorNoiseReduction",
         "ColorNoiseReductionDetail", "ColorNoiseReductionSmoothness", "PostCropVignetteMidpoint", "PostCropVignetteFeather",
         "PostCropVignetteRoundness", "PostCropVignetteStyle", "PostCropVignetteHighlightContrast", "ColorGradeBlending",
         "ParametricShadowSplit", "ParametricMidtoneSplit", "ParametricHighlightSplit", "OverrideLookVignette",
@@ -115,13 +119,6 @@ public enum LightroomImporter {
             let range = item.key.range
             result[item.key] = min(max(item.value, range.lowerBound), range.upperBound)
         })
-    }
-
-    /// Lightroom counts hue on the HSV circle, this app on the perceptual one of Oklab.
-    static func perceptualHue(_ hue: Double) -> Double {
-        let table: [Double] = [29, 110, 143, 195, 264, 328, 389]
-        let position = min(max(hue, 0), 360) / 60, i = min(Int(position), 5)
-        return (table[i] + (position - Double(i)) * (table[i + 1] - table[i])).truncatingRemainder(dividingBy: 360)
     }
 
     /// "ParametricShadows" becomes "Parametric shadows".

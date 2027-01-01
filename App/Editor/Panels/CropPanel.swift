@@ -24,7 +24,7 @@ struct CropPanel: View {
                 Button { change(aspect: model.settings.geometry.aspect, flips: true) } label: {
                     label(model.settings.geometry.isPortrait ? "Landscape" : "Portrait", "rectangle.portrait.rotate")
                 }
-                .disabled([.free, .square].contains(model.settings.geometry.aspect))
+                .disabled([.free, .whiteSquare, .square].contains(model.settings.geometry.aspect))
                 action("Reset", "arrow.counterclockwise") { $0 = Geometry() }
                     .disabled(model.settings.geometry == Geometry())
             }

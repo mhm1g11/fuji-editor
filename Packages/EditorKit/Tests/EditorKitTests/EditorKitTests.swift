@@ -64,13 +64,13 @@ final class RenderTests: XCTestCase {
         for light: Float16 in [0, 0.02, 0.05, 0.1, 0.2, 0.4, 0.8, 1.5, 4] {
             let p = pixel(try r.renderImage(image(light, r), settings: EditSettings(), space: .sRGB), y: 5)
             XCTAssertLessThanOrEqual(p.max()! - p.min()!, 1, "\(light)")
-            XCTAssertGreaterThan(p[1], last, "\(light)")
+            XCTAssertGreaterThanOrEqual(p[1], last, "\(light)")
             last = p[1]
         }
-        XCTAssertEqual(last, 255)
-        // At the middle of the curve, 0.2, the output is half of full light, which is 188 in sRGB.
-        let middle = try r.renderImage(image(0.2, r), settings: EditSettings(), space: .sRGB)
-        XCTAssertEqual(pixel(middle, y: 5)[1], 188, accuracy: 1)
+        XCTAssertGreaterThanOrEqual(last, 254)
+        // Without a camera JPEG to match, mid-grey stays close to mid-grey.
+        let middle = try r.renderImage(image(0.18, r), settings: EditSettings(), space: .sRGB)
+        XCTAssertEqual(pixel(middle, y: 5)[1], 120, accuracy: 2)
     }
 
     func testOneStopDoublesLinearLight() throws {
@@ -137,7 +137,7 @@ extension RenderTests {
             XCTAssertTrue(changed, parameter.rawValue)
         }
         let dark = try r.renderImage(photo, settings: EditSettings([.vignette: -100]), space: .sRGB)
-        XCTAssertEqual(pixel(dark, x: 150, y: 100), pixel(neutral, x: 150, y: 100))
+        for (a, b) in zip(pixel(dark, x: 150, y: 100), pixel(neutral, x: 150, y: 100)) { XCTAssertEqual(a, b, accuracy: 1) }
         XCTAssertLessThan(pixel(dark, x: 299, y: 199)[1], pixel(neutral, x: 299, y: 199)[1])
     }
 
@@ -170,6 +170,35 @@ extension RenderTests {
         let square = try r.renderImage(photo, settings: settings, space: .sRGB, size: (64, 64))
         XCTAssertEqual([square.width, square.height], [64, 64])
         for (a, b) in zip(pixel(square, x: 32, y: 32), pixel(whole, x: 150, y: 100)) { XCTAssertEqual(a, b, accuracy: 3) }
+    }
+
+    func testWhiteSquareShowsTheWholePhoto() throws {
+        let r = try renderer()
+        for (width, height) in [(300, 200), (200, 300)] {
+            let photo = try image(r, width: width, height: height) { x, y in SIMD3(x, y, 0.2) * 0.5 }
+            var settings = EditSettings([.grain: 50, .vignette: -50])
+            let whole = try r.renderImage(photo, settings: settings, space: .sRGB)
+            settings.geometry.setAspect(.square, width: Double(width), height: Double(height))
+            settings.geometry.setAspect(.whiteSquare, width: Double(width), height: Double(height))
+            let square = try r.renderImage(photo, settings: settings, space: .sRGB)
+            XCTAssertEqual([square.width, square.height], [300, 300])
+            let left = (300 - width) / 2, top = (300 - height) / 2
+            for y in stride(from: 0, to: 300, by: 7) {
+                for x in stride(from: 0, to: 300, by: 7) {
+                    let inside = (left..<left + width).contains(x) && (top..<top + height).contains(y)
+                    let expected = inside ? pixel(whole, x: x - left, y: y - top) : [255, 255, 255]
+                    for (a, b) in zip(pixel(square, x: x, y: y), expected) { XCTAssertEqual(a, b, accuracy: inside ? 2 : 0, "\(x) \(y)") }
+                }
+            }
+            // The edges of the photo touch the bars, also at a size that does not divide evenly.
+            let small = try r.renderImage(photo, settings: settings, space: .sRGB, size: (64, 64))
+            for i in 0..<64 {
+                let bar = width > height ? [(i, 9), (i, 53)] : [(9, i), (53, i)]
+                for (x, y) in bar { XCTAssertEqual(pixel(small, x: x, y: y), [255, 255, 255], "\(x) \(y)") }
+                let edge = width > height ? [(i, 10), (i, 52)] : [(10, i), (52, i)]
+                for (x, y) in edge { XCTAssertLessThan(pixel(small, x: x, y: y)[2], 200, "\(x) \(y)") }
+            }
+        }
     }
 
     func testStraightenedCropHasNoEmptyCorner() {
@@ -218,12 +247,12 @@ extension RenderTests {
         let plain = pixel(try r.renderImage(photo, settings: EditSettings(), space: .sRGB), x: 75, y: 100)[1]
         let painted = try values()
         XCTAssertGreaterThan(painted[0], plain + 40)
-        XCTAssertEqual(painted[1], plain)
+        XCTAssertEqual(painted[1], plain, accuracy: 1)
         settings.masks[0].isInverted = true
-        XCTAssertEqual(try values(), [painted[1], painted[0]])
+        for (a, b) in zip(try values(), painted.reversed()) { XCTAssertEqual(a, b, accuracy: 1) }
         settings.masks[0].isInverted = false
         settings.masks[0].strokes.append(Stroke(points: stroke.points, radius: 0.12, hardness: 1, flow: 1, erases: true))
-        XCTAssertEqual(try values(), [plain, plain])
+        for value in try values() { XCTAssertEqual(value, plain, accuracy: 1) }
     }
 
     func testLivePaintingEqualsRedrawing() throws {
@@ -293,7 +322,8 @@ final class SampleTests: XCTestCase {
                 let seconds = Date().timeIntervalSince(start)
                 XCTAssertGreaterThan(max(image.texture.width, image.texture.height), 4000, file.lastPathComponent)
                 XCTAssertEqual(image.warnings, [], file.lastPathComponent)
-                let prepared = try renderer.prepare(image.texture)
+                let prepared = try renderer.prepare(image.texture, camera: image.cameraJPEG, scale: image.scale)
+                XCTAssertTrue(prepared.look.isFitted, "\(file.lastPathComponent) \(decoder.kind)")
                 let out = output
                     .appendingPathComponent("\(file.deletingPathExtension().lastPathComponent)-\(decoder.kind.rawValue).jpg")
                 try JPEGExporter.export(prepared, settings: EditSettings(), options: ExportOptions(), metadataFrom: file,

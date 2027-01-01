@@ -30,6 +30,7 @@ public struct LibRawDecoder: RawDecoder {
             warnings.append("LibRaw has no colour data for this camera, so colours are wrong.")
         }
         return LinearImage(texture: texture, decoder: .libRaw,
-                           version: "LibRaw \(String(cString: fuji_raw_version()))", warnings: warnings)
+                           version: "LibRaw \(String(cString: fuji_raw_version()))", warnings: warnings,
+                           scale: size == .full ? 1 : 0.5, cameraJPEG: cameraJPEG(in: url))
     }
 }
