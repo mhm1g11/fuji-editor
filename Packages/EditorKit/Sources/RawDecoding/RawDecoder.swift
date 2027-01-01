@@ -1,4 +1,6 @@
+import CoreGraphics
 import Foundation
+import ImageIO
 import Metal
 
 public enum DecoderKind: String, Codable, CaseIterable, Sendable, Identifiable {
@@ -21,6 +23,19 @@ public struct LinearImage: @unchecked Sendable {
     public let version: String
     /// Problems the user should know about, such as missing colour data.
     public let warnings: [String]
+    /// Pixels of the texture for each pixel of the sensor, along an edge.
+    public let scale: Double
+    /// The JPEG that the camera made of the same photo and put into the RAF.
+    public let cameraJPEG: CGImage?
+}
+
+/// Reads the JPEG in a RAF, the right way up.
+func cameraJPEG(in url: URL) -> CGImage? {
+    guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+    return CGImageSourceCreateThumbnailAtIndex(source, 0, [
+        kCGImageSourceCreateThumbnailFromImageIfAbsent: false,
+        kCGImageSourceCreateThumbnailWithTransform: true,
+    ] as CFDictionary)
 }
 
 public protocol RawDecoder: Sendable {

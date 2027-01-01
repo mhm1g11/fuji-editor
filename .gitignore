@@ -9,3 +9,6 @@ Samples/
 *.[Rr][Aa][Ff]
 Config/Local.xcconfig
 App/Info.plist
+Reference/
+*.lcpreset
+*.[Jj][Pp][Gg]

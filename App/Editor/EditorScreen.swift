@@ -1,10 +1,13 @@
+import EditModel
 import RawDecoding
 import SwiftUI
 import UniformTypeIdentifiers
 
 struct EditorScreen: View {
     @State private var model = EditorModel()
+    @State private var library = PresetLibrary()
     @State private var isImporting = false
+    @State private var isExporting = false
 
     private var rawTypes: [UTType] {
         [UTType("com.fuji.raw-image"), UTType(filenameExtension: "raf"), .rawImage].compactMap { $0 }
@@ -12,86 +15,120 @@ struct EditorScreen: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 12) {
+            VStack(spacing: 0) {
                 photo
-                if model.preview != nil { controls }
-                Text(model.status)
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
+                if model.image != nil {
+                    panel
+                        .frame(height: 236)
+                        .frame(maxWidth: .infinity)
+                    toolBar
+                }
             }
-            .padding(.bottom, 8)
             .background(.black)
             .navigationTitle(model.fileName ?? "Fuji Editor")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("Open", systemImage: "folder") { isImporting = true }
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Export", systemImage: "square.and.arrow.down") { Task { await model.export() } }
-                        .disabled(model.preview == nil)
-                }
-            }
+            .toolbar { toolbar }
             .disabled(model.isBusy)
         }
+        .tint(.white)
         .fileImporter(isPresented: $isImporting, allowedContentTypes: rawTypes) { result in
             switch result {
             case .success(let url): Task { await model.open(url) }
             case .failure(let error): model.errorMessage = error.localizedDescription
             }
         }
+        .sheet(isPresented: $isExporting) { ExportSheet(model: model) }
         .alert("Something went wrong", isPresented: Binding(
-            get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } })
+            get: { model.errorMessage != nil && !isExporting }, set: { if !$0 { model.errorMessage = nil } })
         ) {} message: { Text(model.errorMessage ?? "") }
+    }
+
+    @ToolbarContentBuilder private var toolbar: some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) {
+            Menu("Photos", systemImage: "folder") {
+                Button("Open from Files", systemImage: "folder") { isImporting = true }
+                if !model.recent.isEmpty {
+                    Section("Recent") { recentButtons(8) }
+                }
+                if model.image != nil {
+                    Section(model.status) {
+                        Picker("RAW decoder", selection: Binding(
+                            get: { model.decoderKind }, set: { kind in Task { await model.changeDecoder(kind) } })) {
+                            ForEach(DecoderKind.allCases) { Text($0.title).tag($0) }
+                        }
+                        .pickerStyle(.menu)
+                    }
+                    Button("Reset all edits", systemImage: "arrow.counterclockwise", role: .destructive) { model.reset() }
+                }
+            }
+        }
+        if model.image != nil {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button("Undo", systemImage: "arrow.uturn.backward") { model.undo() }.disabled(!model.canUndo)
+                Button("Redo", systemImage: "arrow.uturn.forward") { model.redo() }.disabled(!model.canRedo)
+                Button("Export", systemImage: "square.and.arrow.up") { isExporting = true }
+            }
+        }
+    }
+
+    private func recentButtons(_ count: Int) -> some View {
+        ForEach(model.recent.prefix(count), id: \.self) { url in
+            Button(url.deletingPathExtension().lastPathComponent) { Task { await model.openCopy(url) } }
+        }
     }
 
     @ViewBuilder private var photo: some View {
         ZStack {
-            if let image = model.preview, let renderer = model.renderer {
-                PhotoView(renderer: renderer, source: image.texture, settings: model.settings)
-                    .aspectRatio(CGFloat(image.texture.width) / CGFloat(image.texture.height), contentMode: .fit)
+            if let image = model.image, let renderer = model.renderer {
+                PhotoView(model: model, renderer: renderer, image: image, settings: model.settings, tool: model.tool,
+                          isPainting: model.isPainting, overlay: overlay)
+                if model.tool == .crop, model.settings.geometry.aspect != .whiteSquare { CropOverlay(model: model) }
             } else if !model.isBusy {
-                ContentUnavailableView("No photo open", systemImage: "camera.aperture",
-                                       description: Text("Open a RAF file from the Files app."))
+                ContentUnavailableView {
+                    Label("No photo open", systemImage: "camera.aperture")
+                } description: {
+                    Text("Open a RAF file from the Files app.")
+                } actions: {
+                    Button("Open from Files") { isImporting = true }.buttonStyle(.bordered)
+                    recentButtons(5)
+                }
             }
             if model.isBusy { ProgressView().controlSize(.large) }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipped()
     }
 
-    private var controls: some View {
-        VStack(spacing: 10) {
-            Picker("Decoder", selection: $model.decoderKind) {
-                ForEach(DecoderKind.allCases) { Text($0.title).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .onChange(of: model.decoderKind) { Task { await model.develop() } }
-            AdjustmentSlider(title: "Exposure", value: $model.settings.exposure, range: -5...5, format: "%+.2f")
-            AdjustmentSlider(title: "Temperature", value: $model.settings.temperature, range: -100...100, format: "%+.0f")
-            AdjustmentSlider(title: "Tint", value: $model.settings.tint, range: -100...100, format: "%+.0f")
+    /// The red mask shows while painting, and hides while its adjustments are set.
+    private var overlay: Int? {
+        model.tool == .masks && model.isPainting && model.showsOverlay ? model.selectedMaskIndex : nil
+    }
+
+    @ViewBuilder private var panel: some View {
+        switch model.tool {
+        case .presets: PresetPanel(model: model, library: library)
+        case .adjust: AdjustPanel(model: model)
+        case .crop: CropPanel(model: model)
+        case .masks: MaskPanel(model: model)
         }
-        .padding(.horizontal)
     }
-}
 
-/// Tap the value to reset it.
-struct AdjustmentSlider: View {
-    let title: String
-    @Binding var value: Double
-    let range: ClosedRange<Double>
-    let format: String
-
-    var body: some View {
+    private var toolBar: some View {
         HStack {
-            Text(title).frame(width: 96, alignment: .leading)
-            Slider(value: $value, in: range).accessibilityLabel(title)
-            Button(String(format: format, value)) { value = 0 }
-                .monospacedDigit()
-                .frame(width: 56, alignment: .trailing)
-                .accessibilityLabel("Reset \(title)")
+            ForEach(Tool.allCases) { tool in
+                Button { model.tool = tool } label: {
+                    VStack(spacing: 3) {
+                        Image(systemName: tool.symbol).font(.title3)
+                        Text(tool.title).font(.caption2)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .contentShape(.rect)
+                }
+                .foregroundStyle(model.tool == tool ? .white : .secondary)
+                .accessibilityAddTraits(model.tool == tool ? .isSelected : [])
+            }
         }
-        .font(.subheadline)
-        .tint(.white)
+        .buttonStyle(.plain)
+        .padding(.top, 4)
     }
 }

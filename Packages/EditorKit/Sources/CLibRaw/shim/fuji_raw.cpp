@@ -40,6 +40,10 @@ int fuji_raw_develop(const char *path, int quality, uint16_t **pixels, fuji_raw_
         if (fuji.BrightnessCompensation > -10.f && fuji.BrightnessCompensation < 10.f)
             info->brightness_ev = fuji.BrightnessCompensation;
 
+        if (fuji.ExpoMidPointShift > -10.f && fuji.ExpoMidPointShift < 10.f)
+            info->midpoint_shift = fuji.ExpoMidPointShift;
+        info->film_mode = fuji.FilmMode == 0xffff ? -1 : int(fuji.FilmMode);
+
         if ((rc = raw->dcraw_process()) != LIBRAW_SUCCESS) return rc;
         int w = 0, h = 0, colors = 0, bps = 0;
         raw->get_mem_image_format(&w, &h, &colors, &bps);
