@@ -1,8 +1,6 @@
-import EditModel
-import Foundation
 import simd
 
-/// Colour matrices for the shader. All of them work on linear Rec.2020 with a D65 white.
+/// Colour matrices for the shader. The working space is linear Rec.2020 with a D65 white.
 enum ColorMath {
     static let rec2020ToXYZ = simd_float3x3(rows: [
         SIMD3(0.6369580, 0.1446169, 0.1688810),
@@ -24,22 +22,10 @@ enum ColorMath {
         SIMD3(-0.7502, 1.7135, 0.0367),
         SIMD3(0.0389, -0.0685, 1.0296),
     ])
-
-    /// Exposure and white balance as one matrix.
-    static func adjustment(_ settings: EditSettings) -> simd_float3x3 {
-        let gain = Float(exp2(settings.exposure))
-        guard settings.temperature != 0 || settings.tint != 0 else {
-            return simd_float3x3(diagonal: SIMD3(repeating: gain))
-        }
-        // Neutral stays bright: only the ratio between the channels of the cone space changes.
-        // 100 units of temperature move by about 1.3 times in the short-wave channel.
-        let t = Float(settings.temperature) / 100, m = Float(settings.tint) / 100
-        var cone = SIMD3<Float>(exp(0.16 * t + 0.05 * m), exp(-0.12 * m), exp(-0.45 * t + 0.05 * m))
-        let toCone = bradford * rec2020ToXYZ
-        let white = toCone * SIMD3<Float>(1, 1, 1)
-        // Hold the luminance of white constant.
-        let shifted = bradford.inverse * (white * cone)
-        cone /= shifted.y
-        return toCone.inverse * simd_float3x3(diagonal: cone) * toCone * simd_float3x3(diagonal: SIMD3(repeating: gain))
-    }
+    /// First step of Oklab.
+    static let xyzToLMS = simd_float3x3(rows: [
+        SIMD3(0.8189330101, 0.3618667424, -0.1288597137),
+        SIMD3(0.0329845436, 0.9293118715, 0.0361456387),
+        SIMD3(0.0482003018, 0.2643662691, 0.6338517070),
+    ])
 }
