@@ -1,3 +1,4 @@
+import CoreGraphics
 import EditModel
 import Exporting
 import Foundation
@@ -7,31 +8,147 @@ import Photos
 import RawDecoding
 import RenderEngine
 
+enum Tool: String, CaseIterable, Identifiable {
+    case presets, adjust, crop, masks
+    var id: String { rawValue }
+    var title: String { rawValue.capitalized }
+    var symbol: String {
+        switch self {
+        case .presets: "camera.filters"
+        case .adjust: "slider.horizontal.3"
+        case .crop: "crop.rotate"
+        case .masks: "paintbrush.pointed"
+        }
+    }
+}
+
+/// The brush that the next stroke uses.
+struct BrushSettings: Equatable {
+    /// Points on screen, so a zoomed photo gets a finer brush.
+    var size: Double = 30
+    var feather: Double = 70
+    var flow: Double = 60
+    var opacity: Double = 100
+    var erases = false
+}
+
 @MainActor @Observable
 final class EditorModel {
+    /// The live edit. Call `commit` when a change is complete, so that it can be undone.
     var settings = EditSettings()
+    var tool = Tool.adjust {
+        didSet { if tool != oldValue { commit() } }
+    }
     var decoderKind = DecoderKind.apple
-    private(set) var preview: LinearImage?
+    private(set) var image: PreparedImage?
     private(set) var fileName: String?
     private(set) var status = ""
     private(set) var isBusy = false
+    private(set) var recent: [URL] = []
     var errorMessage: String?
+
+    var brush = BrushSettings()
+    var selectedMask: UUID?
+    var isPainting = true
+    var showsOverlay = true
+
+    var exportOptions = EditorModel.savedExportOptions {
+        didSet { UserDefaults.standard.set(try? JSONEncoder().encode(exportOptions), forKey: "exportOptions") }
+    }
 
     let renderer: Renderer?
     private var rawURL: URL?
+    private var committed = EditSettings()
+    private var undoStack: [EditSettings] = []
+    private var redoStack: [EditSettings] = []
 
     init() {
         renderer = try? Renderer()
         if renderer == nil { errorMessage = "This device cannot run the editor's GPU code." }
+        listRecent()
+    }
+
+    private static var savedExportOptions: ExportOptions {
+        UserDefaults.standard.data(forKey: "exportOptions")
+            .flatMap { try? JSONDecoder().decode(ExportOptions.self, from: $0) } ?? ExportOptions()
+    }
+
+    // MARK: Undo
+
+    var canUndo: Bool { !undoStack.isEmpty || settings != committed }
+    var canRedo: Bool { !redoStack.isEmpty && settings == committed }
+
+    func commit() {
+        guard settings != committed else { return }
+        undoStack.append(committed)
+        if undoStack.count > 200 { undoStack.removeFirst() }
+        redoStack = []
+        committed = settings
+        save()
+    }
+
+    func undo() {
+        commit()
+        guard let previous = undoStack.popLast() else { return }
+        redoStack.append(settings)
+        restore(previous)
+    }
+
+    func redo() {
+        guard canRedo, let next = redoStack.popLast() else { return }
+        undoStack.append(settings)
+        restore(next)
+    }
+
+    private func restore(_ state: EditSettings) {
+        settings = state
+        committed = state
+        if !state.masks.contains(where: { $0.id == selectedMask }) { selectedMask = state.masks.last?.id }
+        save()
+    }
+
+    func reset() {
+        settings = EditSettings()
+        selectedMask = nil
+        commit()
+    }
+
+    // MARK: Files
+
+    private static let originals = URL.documentsDirectory.appending(path: "Originals", directoryHint: .isDirectory)
+    private static let edits = URL.documentsDirectory.appending(path: "Edits", directoryHint: .isDirectory)
+
+    private static func editURL(for raw: URL) -> URL {
+        edits.appending(path: raw.lastPathComponent).appendingPathExtension("json")
+    }
+
+    /// Writes the edit next to the copied RAF after every change, so the app can close at any time.
+    private func save() {
+        guard let rawURL else { return }
+        do {
+            try FileManager.default.createDirectory(at: Self.edits, withIntermediateDirectories: true)
+            let saved = SavedEdit(settings: committed, decoder: decoderKind)
+            try JSONEncoder().encode(saved).write(to: Self.editURL(for: rawURL), options: .atomic)
+        } catch {
+            errorMessage = "The edit could not be saved. \(error.localizedDescription)"
+        }
+    }
+
+    private func listRecent() {
+        let keys: [URLResourceKey] = [.addedToDirectoryDateKey]
+        let files = (try? FileManager.default.contentsOfDirectory(at: Self.originals, includingPropertiesForKeys: keys)) ?? []
+        func added(_ url: URL) -> Date { (try? url.resourceValues(forKeys: Set(keys)))?.addedToDirectoryDate ?? .distantPast }
+        recent = files.filter { $0.pathExtension.lowercased() == "raf" }.sorted { added($0) > added($1) }
     }
 
     /// Copies the RAF into the app, so that the original stays where it is, untouched.
     func open(_ picked: URL) async {
+        guard !isBusy else { return }
         let scoped = picked.startAccessingSecurityScopedResource()
         defer { if scoped { picked.stopAccessingSecurityScopedResource() } }
         do {
+            let folder = Self.originals
             let copy = try await Task.detached { () throws -> URL in
-                let folder = URL.documentsDirectory.appending(path: "Originals", directoryHint: .isDirectory)
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                 let target = folder.appending(path: picked.lastPathComponent)
                 // Camera file names repeat, so an existing file with other content gets a new name.
@@ -45,56 +162,162 @@ final class EditorModel {
                 try FileManager.default.copyItem(at: picked, to: target)
                 return target
             }.value
-            rawURL = copy
-            fileName = picked.lastPathComponent
-            settings = EditSettings()
-            await develop()
+            listRecent()
+            await openCopy(copy)
         } catch {
             errorMessage = error.localizedDescription
         }
     }
 
-    func develop() async {
+    /// Opens a photo that is already in the app, with its saved edit.
+    func openCopy(_ copy: URL) async {
+        guard !isBusy else { return }
+        commit()
+        rawURL = nil
+        image = nil
+        fileName = copy.deletingPathExtension().lastPathComponent
+        var loaded = EditSettings()
+        let edit = Self.editURL(for: copy)
+        if let data = try? Data(contentsOf: edit) {
+            if let saved = try? JSONDecoder().decode(SavedEdit.self, from: data) {
+                loaded = saved.settings
+                decoderKind = saved.decoder
+            } else {
+                // Keep the damaged file, because the next change writes a new one.
+                let aside = edit.deletingPathExtension().appendingPathExtension("damaged.json")
+                try? FileManager.default.removeItem(at: aside)
+                try? FileManager.default.moveItem(at: edit, to: aside)
+                errorMessage = "The saved edit of this photo is damaged. The photo opens without it."
+            }
+        }
+        settings = loaded
+        committed = loaded
+        undoStack = []
+        redoStack = []
+        selectedMask = loaded.masks.first?.id
+        rawURL = copy
+        await develop()
+    }
+
+    func changeDecoder(_ kind: DecoderKind) async {
+        guard kind != decoderKind, !isBusy else { return }
+        decoderKind = kind
+        save()
+        await develop()
+    }
+
+    private func develop() async {
         guard let rawURL, let renderer, !isBusy else { return }
         isBusy = true
-        status = "Developing"
         defer { isBusy = false }
         let decoder = makeDecoder()
         let start = Date()
         do {
-            let image = try await Task.detached(priority: .userInitiated) {
-                try decoder.decode(rawURL, size: .preview(2560), device: renderer.device)
+            let (linear, prepared) = try await Task.detached(priority: .userInitiated) {
+                let linear = try decoder.decode(rawURL, size: .preview(2560), device: renderer.device)
+                return (linear, try renderer.prepare(linear.texture))
             }.value
-            preview = image
-            status = ([Self.summary(image, since: start)] + image.warnings).joined(separator: "\n")
+            image = prepared
+            status = ([Self.summary(linear, since: start)] + linear.warnings).joined(separator: "\n")
         } catch {
             status = ""
             errorMessage = error.localizedDescription
         }
     }
 
-    func export() async {
-        guard let rawURL, let renderer, !isBusy else { return }
+    private func makeDecoder() -> any RawDecoder {
+        decoderKind == .apple ? AppleDecoder() : LibRawDecoder()
+    }
+
+    /// Size, time and memory, for comparing the decoders.
+    nonisolated private static func summary(_ image: LinearImage, since start: Date) -> String {
+        let free = os_proc_available_memory() / 1_048_576
+        return "\(image.version), \(image.texture.width) × \(image.texture.height), "
+            + String(format: "%.2f s", Date().timeIntervalSince(start)) + (free > 0 ? ", \(free) MB free" : "")
+    }
+
+    // MARK: Crop
+
+    var imageSize: (width: Double, height: Double) {
+        (Double(image?.texture.width ?? 3), Double(image?.texture.height ?? 2))
+    }
+
+    // MARK: Masks
+
+    var selectedMaskIndex: Int? { settings.masks.firstIndex { $0.id == selectedMask } }
+
+    func addMask() {
+        guard settings.masks.count < EditSettings.maximumMasks else { return }
+        let used = Set(settings.masks.map(\.name))
+        let name = (1...).lazy.map { "Mask \($0)" }.first { !used.contains($0) }!
+        let mask = Mask(name: name)
+        settings.masks.append(mask)
+        selectedMask = mask.id
+        isPainting = true
+        brush.erases = false
+        commit()
+    }
+
+    func deleteSelectedMask() {
+        guard let index = selectedMaskIndex else { return }
+        settings.masks.remove(at: index)
+        selectedMask = settings.masks.last?.id
+        commit()
+    }
+
+    /// `radius` is relative to the long edge of the photo.
+    func beginStroke(at point: Point, radius: Double) {
+        if selectedMaskIndex == nil { addMask() }
+        guard let index = selectedMaskIndex else { return }
+        settings.masks[index].strokes.append(Stroke(
+            points: [point], radius: radius, hardness: 1 - brush.feather / 100, flow: brush.flow / 100,
+            opacity: brush.opacity / 100, erases: brush.erases))
+    }
+
+    func extendStroke(to points: [Point]) {
+        guard let index = selectedMaskIndex, let last = settings.masks[index].strokes.indices.last else { return }
+        settings.masks[index].strokes[last].points += points
+    }
+
+    func cancelStroke() {
+        guard let index = selectedMaskIndex, !settings.masks[index].strokes.isEmpty else { return }
+        settings.masks[index].strokes.removeLast()
+    }
+
+    // MARK: Export
+
+    /// Develops the full-size photo and writes a JPEG to a temporary file.
+    func makeJPEG() async -> URL? {
+        guard let rawURL, let renderer, !isBusy else { return nil }
+        commit()
         isBusy = true
-        status = "Exporting"
         defer { isBusy = false }
-        let decoder = makeDecoder(), settings = self.settings
-        let start = Date()
+        let decoder = makeDecoder(), settings = self.settings, options = exportOptions
         let file = URL.temporaryDirectory
             .appending(path: rawURL.deletingPathExtension().lastPathComponent).appendingPathExtension("jpg")
         do {
-            let summary = try await Task.detached(priority: .userInitiated) {
-                let image = try decoder.decode(rawURL, size: .full, device: renderer.device)
-                try JPEGExporter.export(image.texture, settings: settings, metadataFrom: rawURL, quality: 0.92,
+            try await Task.detached(priority: .userInitiated) {
+                let linear = try decoder.decode(rawURL, size: .full, device: renderer.device)
+                let prepared = try renderer.prepare(linear.texture)
+                try JPEGExporter.export(prepared, settings: settings, options: options, metadataFrom: rawURL,
                                         renderer: renderer, to: file)
-                return Self.summary(image, since: start)
             }.value
-            try await Self.saveToPhotos(file)
-            try? FileManager.default.removeItem(at: file)
-            status = "Saved to Photos\n" + summary
+            return file
         } catch {
-            status = ""
             errorMessage = error.localizedDescription
+            return nil
+        }
+    }
+
+    func exportToPhotos() async -> Bool {
+        guard let file = await makeJPEG() else { return false }
+        defer { try? FileManager.default.removeItem(at: file) }
+        do {
+            try await Self.saveToPhotos(file)
+            return true
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
         }
     }
 
@@ -107,16 +330,19 @@ final class EditorModel {
         }
     }
 
-    private func makeDecoder() -> any RawDecoder {
-        decoderKind == .apple ? AppleDecoder() : LibRawDecoder()
+    /// Pixels of the export. Nil before a photo is open.
+    var exportSize: (width: Int, height: Int)? {
+        guard image != nil else { return nil }
+        // The preview is smaller than the RAF, but has the same shape. LibRaw keeps a few more edge pixels.
+        let size = imageSize, scale = (decoderKind == .apple ? 7728 : 7752) / max(size.width, size.height)
+        let cropped = settings.geometry.croppedSize(width: size.width * scale, height: size.height * scale)
+        return exportOptions.size.pixels(width: cropped.width, height: cropped.height)
     }
+}
 
-    /// Size, time and memory, for the phase 1 decoder report.
-    nonisolated private static func summary(_ image: LinearImage, since start: Date) -> String {
-        let free = os_proc_available_memory() / 1_048_576
-        return "\(image.version), \(image.texture.width) × \(image.texture.height), "
-            + String(format: "%.2f s", Date().timeIntervalSince(start)) + ", \(free) MB free"
-    }
+struct SavedEdit: Codable {
+    var settings: EditSettings
+    var decoder: DecoderKind
 }
 
 struct PhotosAccessError: LocalizedError {

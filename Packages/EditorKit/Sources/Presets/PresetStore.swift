@@ -2,7 +2,8 @@ import Foundation
 
 /// Presets as one JSON file each in a local folder, so that they work offline.
 /// `sync` keeps a second folder, such as one in iCloud Drive, equal to it.
-public final class PresetStore {
+/// Not locked inside, so use it from one queue only.
+public final class PresetStore: @unchecked Sendable {
     public private(set) var presets: [Preset] = []
     /// Files that could not be read.
     public private(set) var problems: [String] = []
