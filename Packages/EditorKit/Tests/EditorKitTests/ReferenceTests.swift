@@ -1,4 +1,5 @@
 import CoreGraphics
+import EditModel
 import Foundation
 import ImageIO
 import Metal
