@@ -28,14 +28,7 @@ Lightroom presets come out close rather than identical, because Adobe does not p
 
 Every edit is a set of numbers stored beside a copy of the RAF. The preview and the export share the same rendering code, so the JPEG follows what you saw on screen.
 
-```mermaid
-flowchart LR
-    A[RAF file] --> B[Apple RAW<br>or LibRaw]
-    B --> C[Linear Rec.2020]
-    C --> D[Look, sliders<br>and masks in Metal]
-    D --> E[Preview]
-    D --> F[JPEG in sRGB]
-```
+The RAF is decoded into linear Rec.2020, a wide colour space that leaves room for editing. Metal then applies the look, the sliders and the masks on the GPU. Conversion to sRGB for the JPEG comes last.
 
 Apple's decoder is the default. LibRaw is there for comparison, and for files that Apple rejects. The camera look, sliders and grain are ported from [LightCraft](https://github.com/storytold/lightcraft), an open-source photo editor.
 
