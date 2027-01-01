@@ -14,7 +14,7 @@ This is a personal project at an early stage. It is built for one camera and is 
 
 ## What it does
 
-| | |
+| Part | What you can do |
 |---|---|
 | **Develop** | Exposure, white balance, tone curves, an eight-colour mixer, colour grading, sharpening, noise reduction and film grain |
 | **Presets** | Save your own, share a folder through iCloud Drive, and import presets from LightCraft (`.lcpreset`) or Lightroom (`.xmp`) |
