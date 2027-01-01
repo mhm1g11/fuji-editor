@@ -49,12 +49,14 @@ struct ExportSheet: View {
             }
         }
         // Half of an iPhone SE would hide the buttons.
-        .presentationDetents([.fraction(0.8), .large])
+        .presentationDetents([.fraction(0.88), .large])
         .interactiveDismissDisabled(model.isBusy)
         .onChange(of: model.exportOptions) { isSaved = false }
         .onDisappear { model.errorMessage = nil }
         .fileImporter(isPresented: $isChoosing, allowedContentTypes: [.folder]) { result in
             switch result {
+            case .success(let folder) where folder.pathComponents.contains(".Trash"):
+                model.errorMessage = "“\(folder.lastPathComponent)” is in Recently Deleted. Choose another folder."
             case .success(let folder):
                 model.exportFolder.choose(folder)
                 saveToFolder()
