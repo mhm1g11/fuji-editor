@@ -61,7 +61,7 @@ struct ExportSheet: View {
             case .failure(let error): model.errorMessage = error.localizedDescription
             }
         }
-        .fileDialogDefaultDirectory(model.exportFolder.url)
+        .fileDialogDefaultDirectory(model.exportFolder.isReachable ? model.exportFolder.url : nil)
     }
 
     private func saveToFolder() {

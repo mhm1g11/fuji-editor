@@ -12,3 +12,6 @@ App/Info.plist
 Reference/
 *.lcpreset
 *.[Jj][Pp][Gg]
+
+# Presets that the app on the phone shares through this folder
+/*.json
