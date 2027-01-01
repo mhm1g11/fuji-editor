@@ -30,6 +30,25 @@ struct ValueSlider: View {
     }
 }
 
+/// One slider of an edit. Only the one that moves is drawn again, because a panel can hold many.
+struct ParameterSlider: View, Equatable {
+    let parameter: Parameter
+    let title: String
+    let shown: Double
+    @Binding var values: ParameterValues
+    let onCommit: () -> Void
+
+    nonisolated static func == (a: Self, b: Self) -> Bool {
+        a.parameter == b.parameter && a.title == b.title && a.shown == b.shown
+    }
+
+    var body: some View {
+        ValueSlider(title: title, value: Binding(get: { shown }, set: { values[parameter] = $0 }), range: parameter.range,
+                    format: parameter == .exposure ? "%+.2f" : parameter.range.lowerBound < 0 ? "%+.0f" : "%.0f",
+                    onCommit: onCommit)
+    }
+}
+
 /// Sliders for a list of parameters, in the whole edit or in a mask.
 struct ParameterSliders: View {
     let parameters: [Parameter]
@@ -38,11 +57,9 @@ struct ParameterSliders: View {
 
     var body: some View {
         ForEach(parameters) { parameter in
-            ValueSlider(title: parameter.title,
-                        value: Binding(get: { values[parameter] }, set: { values[parameter] = $0 }),
-                        range: parameter.range,
-                        format: parameter == .exposure ? "%+.2f" : parameter.range.lowerBound < 0 ? "%+.0f" : "%.0f",
-                        onCommit: onCommit)
+            ParameterSlider(parameter: parameter, title: parameter.title, shown: values[parameter], values: $values,
+                            onCommit: onCommit)
+                .equatable()
         }
     }
 }

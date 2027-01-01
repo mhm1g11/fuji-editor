@@ -45,7 +45,8 @@ struct ExportSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
-        .presentationDetents([.medium, .large])
+        // Half of an iPhone SE would hide the buttons.
+        .presentationDetents([.fraction(0.8), .large])
         .interactiveDismissDisabled(model.isBusy)
         .onChange(of: model.exportOptions) { isSaved = false }
         .onDisappear { model.errorMessage = nil }

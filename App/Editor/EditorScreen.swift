@@ -18,7 +18,7 @@ struct EditorScreen: View {
         NavigationStack {
             GeometryReader { space in
                 VStack(spacing: 0) {
-                    photo
+                    PhotoArea(model: model, isImporting: $isImporting)
                     if model.image != nil {
                         // An iPhone SE needs the room for the photo.
                         panel
@@ -53,7 +53,7 @@ struct EditorScreen: View {
             Menu("Photos", systemImage: "folder") {
                 Button("Open from Files", systemImage: "folder") { isImporting = true }
                 if !model.recent.isEmpty {
-                    Section("Recent") { recentButtons(8) }
+                    Section("Recent") { RecentButtons(model: model, count: 8) }
                 }
                 if model.image != nil {
                     Section(model.status) {
@@ -69,44 +69,11 @@ struct EditorScreen: View {
         }
         if model.image != nil {
             ToolbarItemGroup(placement: .topBarTrailing) {
-                Button("Undo", systemImage: "arrow.uturn.backward") { model.undo() }.disabled(!model.canUndo)
-                Button("Redo", systemImage: "arrow.uturn.forward") { model.redo() }.disabled(!model.canRedo)
+                UndoButton(model: model)
+                RedoButton(model: model)
                 Button("Export", systemImage: "square.and.arrow.up") { isExporting = true }
             }
         }
-    }
-
-    private func recentButtons(_ count: Int) -> some View {
-        ForEach(model.recent.prefix(count), id: \.self) { url in
-            Button(url.deletingPathExtension().lastPathComponent) { Task { await model.openCopy(url) } }
-        }
-    }
-
-    @ViewBuilder private var photo: some View {
-        ZStack {
-            if let image = model.image, let renderer = model.renderer {
-                PhotoView(model: model, renderer: renderer, image: image, settings: model.settings, tool: model.tool,
-                          isPainting: model.isPainting, overlay: overlay)
-                if model.tool == .crop, model.settings.geometry.aspect != .whiteSquare { CropOverlay(model: model) }
-            } else if !model.isBusy {
-                ContentUnavailableView {
-                    Label("No photo open", systemImage: "camera.aperture")
-                } description: {
-                    Text("Open a RAF file from the Files app.")
-                } actions: {
-                    Button("Open from Files") { isImporting = true }.buttonStyle(.bordered)
-                    recentButtons(5)
-                }
-            }
-            if model.isBusy { ProgressView().controlSize(.large) }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .clipped()
-    }
-
-    /// The red mask shows while painting, and hides while its adjustments are set.
-    private var overlay: Int? {
-        model.tool == .masks && model.isPainting && model.showsOverlay ? model.selectedMaskIndex : nil
     }
 
     @ViewBuilder private var panel: some View {
@@ -135,5 +102,65 @@ struct EditorScreen: View {
         }
         .buttonStyle(.plain)
         .padding(.top, 4)
+    }
+}
+
+// These are views of their own, because a moving slider draws every view again that reads the edit.
+
+/// The photo, or what to do without one.
+private struct PhotoArea: View {
+    let model: EditorModel
+    @Binding var isImporting: Bool
+
+    var body: some View {
+        ZStack {
+            if let image = model.image, let renderer = model.renderer {
+                PhotoView(model: model, renderer: renderer, image: image, settings: model.settings, tool: model.tool,
+                          isPainting: model.isPainting, overlay: overlay)
+                if model.tool == .crop, model.settings.geometry.aspect != .whiteSquare { CropOverlay(model: model) }
+            } else if !model.isBusy {
+                ContentUnavailableView {
+                    Label("No photo open", systemImage: "camera.aperture")
+                } description: {
+                    Text("Open a RAF file from the Files app.")
+                } actions: {
+                    Button("Open from Files") { isImporting = true }.buttonStyle(.bordered)
+                    RecentButtons(model: model, count: 5)
+                }
+            }
+            if model.isBusy { ProgressView().controlSize(.large) }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipped()
+    }
+
+    /// The red mask shows while painting, and hides while its adjustments are set.
+    private var overlay: Int? {
+        model.tool == .masks && model.isPainting && model.showsOverlay ? model.selectedMaskIndex : nil
+    }
+}
+
+private struct RecentButtons: View {
+    let model: EditorModel
+    let count: Int
+
+    var body: some View {
+        ForEach(model.recent.prefix(count), id: \.self) { url in
+            Button(url.deletingPathExtension().lastPathComponent) { Task { await model.openCopy(url) } }
+        }
+    }
+}
+
+private struct UndoButton: View {
+    let model: EditorModel
+    var body: some View {
+        Button("Undo", systemImage: "arrow.uturn.backward") { model.undo() }.disabled(!model.canUndo)
+    }
+}
+
+private struct RedoButton: View {
+    let model: EditorModel
+    var body: some View {
+        Button("Redo", systemImage: "arrow.uturn.forward") { model.redo() }.disabled(!model.canRedo)
     }
 }

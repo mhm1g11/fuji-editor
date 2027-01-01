@@ -201,6 +201,17 @@ extension RenderTests {
         }
     }
 
+    /// The app sets a crop on a small copy, 1707 by 2560, which is not exactly 2 to 3.
+    func testSquareCropStaysSquareAtFullSize() {
+        var g = Geometry()
+        g.setAspect(.square, width: 1707, height: 2560)
+        let size = g.pictureSize(width: 5152, height: 7728)
+        XCTAssertEqual(size.width, size.height, accuracy: 1e-6)
+        XCTAssertEqual(size.width, 5152, accuracy: 1.01)
+        let pixels = ExportSize.full.pixels(width: size.width, height: size.height)
+        XCTAssertEqual(pixels.width, pixels.height)
+    }
+
     func testStraightenedCropHasNoEmptyCorner() {
         for angle in [-45.0, -7, 3, 30] {
             for aspect in CropAspect.allCases {

@@ -39,9 +39,9 @@ struct AdjustPanel: View {
                             colors
                             ForEach([("Hue", color.hue), ("Saturation", color.saturation), ("Luminance", color.luminance)],
                                     id: \.0) { title, parameter in
-                                ValueSlider(title: title, value: Binding(get: { model.settings.values[parameter] },
-                                                                         set: { model.settings.values[parameter] = $0 }),
-                                            range: parameter.range, format: "%+.0f", onCommit: model.commit)
+                                ParameterSlider(parameter: parameter, title: title, shown: model.settings.values[parameter],
+                                                values: $model.settings.values, onCommit: model.commit)
+                                    .equatable()
                             }
                         }
                         ParameterSliders(parameters: group.parameters, values: $model.settings.values, onCommit: model.commit)
@@ -109,10 +109,11 @@ struct CurveEditor: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 16) {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 0) {
                 ForEach(CurveChannel.allCases) { choice in
                     Button(choice.rawValue.capitalized) { channel = choice }
                         .buttonStyle(ChipStyle(isSelected: choice == channel))
+                    Spacer(minLength: 2)
                 }
                 Button("Reset") {
                     model.settings.curves[channel] = []

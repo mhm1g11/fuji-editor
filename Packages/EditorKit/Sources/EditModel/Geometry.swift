@@ -88,7 +88,10 @@ public struct Geometry: Codable, Equatable, Sendable {
     /// Size of the finished picture in source pixels, with the white bars.
     public func pictureSize(width: Double, height: Double) -> (width: Double, height: Double) {
         let cropped = croppedSize(width: width, height: height), side = max(cropped.width, cropped.height)
-        return aspect == .whiteSquare ? (side, side) : cropped
+        if aspect == .whiteSquare { return (side, side) }
+        // The crop was set on a smaller copy, whose sides are rounded. That must not make a square one pixel too long.
+        guard let ratio = lockedRatio, abs(cropped.width / cropped.height / ratio - 1) < 0.005 else { return cropped }
+        return cropped.width < cropped.height * ratio ? (cropped.width, cropped.width / ratio) : (cropped.height * ratio, cropped.height)
     }
 
     /// Width divided by height that the crop is held to. Nil when it is free.
