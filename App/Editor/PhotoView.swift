@@ -155,7 +155,8 @@ struct PhotoView: UIViewRepresentable {
                                     frame: SIMD2(Float(rect.width), Float(rect.height)) * pixels,
                                     offset: SIMD2(Float(-rect.minX), Float(-rect.minY)) * pixels,
                                     masks: shown.masks.isEmpty ? nil : painter?.texture,
-                                    overlay: showsBefore ? nil : overlay, scratch: scratch, in: buffer)
+                                    overlay: showsBefore ? nil : overlay, scratch: scratch,
+                                    onRefined: { [weak view] in DispatchQueue.main.async { view?.setNeedsDisplay() } }, in: buffer)
             } catch {
                 return
             }

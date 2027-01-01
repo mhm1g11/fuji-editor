@@ -43,6 +43,8 @@ public struct CameraLook: @unchecked Sendable {
 
 /// A decoded photo with what the edit needs to know about it.
 public final class PreparedImage: @unchecked Sendable {
+    /// Different for each photo, also after an older one is gone.
+    public let id = UUID()
     public let texture: MTLTexture
     public let look: CameraLook
     /// Pixels of the texture for each pixel of the sensor, along an edge.
@@ -54,6 +56,8 @@ public final class PreparedImage: @unchecked Sendable {
     private let width: Int, height: Int
     private let lock = NSLock()
     private var maps: [(key: MapKey, value: Maps)] = []
+    private var wanted: (key: MapKey, onRefined: @Sendable () -> Void)?
+    private var isMakingMaps = false
     private var tables: [(key: [Double], value: Tables)] = []
 
     struct Maps {
@@ -88,23 +92,75 @@ public final class PreparedImage: @unchecked Sendable {
     }
 
     /// Local brightness. It depends on the white balance, so the last few are kept.
-    func maps(for settings: EditSettings) throws -> Maps {
+    /// With `onRefined`, the maps of another white balance stand in while the right ones are made in the background.
+    func maps(for settings: EditSettings, onRefined: (@Sendable () -> Void)? = nil) throws -> Maps {
         let key = MapKey(temperature: settings.values[.temperature], tint: settings.values[.tint],
                          isLinear: settings.toneCurve == .linear)
         lock.lock()
-        defer { lock.unlock() }
-        if let found = maps.first(where: { $0.key == key }) { return found.value }
-        var white = [Float](repeating: 0, count: 9), range = look_range()
-        look_white_balance(Float(key.temperature), Float(key.tint), &white)
-        var tone = [Float](repeating: 0, count: width * height * 4), detail = tone
-        (key.isLinear ? linearSmall : small).withUnsafeBytes {
-            look_maps($0.bindMemory(to: Float.self).baseAddress!, white, Int32(width), Int32(height), &tone, &detail, &range)
+        if let found = maps.first(where: { $0.key == key }) {
+            lock.unlock()
+            return found.value
         }
-        let value = Maps(tone: try makeMap(tone), detail: try makeMap(detail),
-                         whiteBalance: simd_float3x3(values: white), range: range)
+        if let onRefined, let near = maps.last(where: { $0.key.isLinear == key.isLinear }) {
+            wanted = (key, onRefined)
+            let starts = !isMakingMaps
+            isMakingMaps = true
+            lock.unlock()
+            if starts { DispatchQueue.global(qos: .userInitiated).async { self.makeWantedMaps() } }
+            return Maps(tone: near.value.tone, detail: near.value.detail, whiteBalance: Self.whiteBalance(key).matrix,
+                        range: near.value.range)
+        }
+        lock.unlock()
+        let value = try makeMaps(key)
+        store(value, for: key)
+        return value
+    }
+
+    /// Makes the newest wanted maps, and skips the ones that a moving slider has left behind.
+    private func makeWantedMaps() {
+        while true {
+            lock.lock()
+            guard let (key, onRefined) = wanted else {
+                isMakingMaps = false
+                lock.unlock()
+                return
+            }
+            wanted = nil
+            lock.unlock()
+            guard let value = try? makeMaps(key) else { continue }
+            store(value, for: key)
+            onRefined()
+        }
+    }
+
+    private func store(_ value: Maps, for key: MapKey) {
+        lock.lock()
+        defer { lock.unlock() }
+        if maps.contains(where: { $0.key == key }) { return }
         if maps.count > 2 { maps.removeFirst() }
         maps.append((key, value))
-        return value
+    }
+
+    private static func whiteBalance(_ key: MapKey) -> (values: [Float], matrix: simd_float3x3) {
+        var white = [Float](repeating: 0, count: 9)
+        look_white_balance(Float(key.temperature), Float(key.tint), &white)
+        return (white, simd_float3x3(values: white))
+    }
+
+    private func makeMaps(_ key: MapKey) throws -> Maps {
+        let white = Self.whiteBalance(key)
+        var range = look_range()
+        var tone = [Float](repeating: 0, count: width * height * 4), detail = tone
+        (key.isLinear ? linearSmall : small).withUnsafeBytes {
+            look_maps($0.bindMemory(to: Float.self).baseAddress!, white.values, Int32(width), Int32(height), &tone, &detail, &range)
+        }
+        return Maps(tone: try makeMap(tone), detail: try makeMap(detail), whiteBalance: white.matrix, range: range)
+    }
+
+    /// A small version of this photo for thumbnails. It has its own maps and tables, so it does not slow down the large view.
+    public func reduced() throws -> PreparedImage {
+        try PreparedImage(texture: makeMap(linearSmall.flatMap { [$0.x, $0.y, $0.z, 1] }), small: linearSmall, width: width, height: height,
+                          look: look, scale: scale * Double(width) / Double(texture.width))
     }
 
     private func makeMap(_ values: [Float]) throws -> MTLTexture {
@@ -177,29 +233,67 @@ public final class PreparedImage: @unchecked Sendable {
 }
 
 /// Tiles of film grain. Drawing one takes a moment, so the last few are kept.
-/// Without grain, the shader gets an empty buffer.
 final class GrainTiles: @unchecked Sendable {
-    private let lock = NSLock()
-    private var none: MTLBuffer?
-    private var tiles: [(size: Double, roughness: Double, value: (MTLBuffer, MTLBuffer))] = []
+    struct Key: Equatable { var size, roughness: Double }
+    typealias Tile = (MTLBuffer, MTLBuffer)
 
-    func tile(size: Double, roughness: Double, device: MTLDevice, isNeeded: Bool) throws -> (MTLBuffer, MTLBuffer) {
+    private let lock = NSLock()
+    private var tiles: [(key: Key, value: Tile)] = []
+    private var wanted: (key: Key, onRefined: @Sendable () -> Void)?
+    private var isDrawing = false
+
+    /// With `onRefined`, another grain or none stands in while the right one is drawn in the background.
+    func tile(_ key: Key, device: MTLDevice, onRefined: (@Sendable () -> Void)?) throws -> Tile? {
+        lock.lock()
+        if let found = tiles.first(where: { $0.key == key }) {
+            lock.unlock()
+            return found.value
+        }
+        if let onRefined {
+            wanted = (key, onRefined)
+            let starts = !isDrawing, near = tiles.last?.value
+            isDrawing = true
+            lock.unlock()
+            if starts { DispatchQueue.global(qos: .userInitiated).async { self.drawWanted(device) } }
+            return near
+        }
+        lock.unlock()
+        let value = try draw(key, device)
+        store(value, for: key)
+        return value
+    }
+
+    private func drawWanted(_ device: MTLDevice) {
+        while true {
+            lock.lock()
+            guard let (key, onRefined) = wanted else {
+                isDrawing = false
+                lock.unlock()
+                return
+            }
+            wanted = nil
+            lock.unlock()
+            guard let value = try? draw(key, device) else { continue }
+            store(value, for: key)
+            onRefined()
+        }
+    }
+
+    private func store(_ value: Tile, for key: Key) {
         lock.lock()
         defer { lock.unlock() }
-        if !isNeeded {
-            guard let none = none ?? device.makeBuffer(length: 16, options: .storageModeShared) else { throw RenderError.noGPU }
-            self.none = none
-            return (none, none)
-        }
-        if let found = tiles.first(where: { $0.size == size && $0.roughness == roughness }) { return found.value }
+        if tiles.contains(where: { $0.key == key }) { return }
+        if tiles.count > 2 { tiles.removeFirst() }
+        tiles.append((key, value))
+    }
+
+    private func draw(_ key: Key, _ device: MTLDevice) throws -> Tile {
         let a = Int(LOOK_GRAIN_A), b = Int(LOOK_GRAIN_B)
         guard let first = device.makeBuffer(length: a * a * 4, options: .storageModeShared),
               let second = device.makeBuffer(length: b * b * 4, options: .storageModeShared),
-              look_grain(Float(size), Float(roughness), first.contents().assumingMemoryBound(to: Float.self),
+              look_grain(Float(key.size), Float(key.roughness), first.contents().assumingMemoryBound(to: Float.self),
                          second.contents().assumingMemoryBound(to: Float.self)) != 0
         else { throw RenderError.failed("Not enough memory.") }
-        if tiles.count > 2 { tiles.removeFirst() }
-        tiles.append((size, roughness, (first, second)))
         return (first, second)
     }
 }

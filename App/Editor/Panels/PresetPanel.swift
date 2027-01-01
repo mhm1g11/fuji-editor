@@ -144,11 +144,88 @@ final class PresetLibrary {
     }
 }
 
+/// Small pictures of the open photo with each preset. Only presets on screen get one, and it is kept until the photo changes.
+@MainActor @Observable
+final class PresetThumbnails {
+    /// Everything but the preset that changes a picture.
+    struct Base: Equatable {
+        var photo: UUID?
+        var geometry: Geometry
+        /// Presets leave these as they are.
+        var perPhoto: [Double]
+    }
+
+    private var pictures: [UUID: (preset: Preset, image: CGImage)] = [:]
+    @ObservationIgnored private var base: Base?
+    @ObservationIgnored private var photo: (source: UUID, small: PreparedImage)?
+    /// Presets on screen without a picture, the newest last.
+    @ObservationIgnored private var waiting: [Preset] = []
+    @ObservationIgnored private var isDrawing = false
+    /// Presets whose picture belongs to `base`.
+    @ObservationIgnored private var fresh: Set<UUID> = []
+
+    /// While a new picture is drawn, the old one stays.
+    func picture(_ preset: Preset) -> CGImage? { pictures[preset.id]?.image }
+
+    static func base(_ model: EditorModel) -> Base {
+        var geometry = model.settings.geometry
+        if geometry.aspect == .whiteSquare { geometry.aspect = .free }
+        return Base(photo: model.image?.id, geometry: geometry,
+                    perPhoto: Preset.perPhoto.map { model.settings.values[$0] })
+    }
+
+    func want(_ preset: Preset, model: EditorModel) {
+        let now = Self.base(model)
+        if now != base {
+            if now.photo != base?.photo { pictures = [:] }
+            base = now
+            fresh = []
+        }
+        if fresh.contains(preset.id), pictures[preset.id]?.preset == preset { return }
+        waiting.removeAll { $0.id == preset.id }
+        waiting.append(preset)
+        if !isDrawing { Task { await draw(model) } }
+    }
+
+    func forget(_ preset: Preset) { waiting.removeAll { $0.id == preset.id } }
+
+    private func draw(_ model: EditorModel) async {
+        guard !isDrawing else { return }
+        isDrawing = true
+        defer { isDrawing = false }
+        while !waiting.isEmpty {
+            let preset = waiting.removeFirst()
+            guard let base, let image = model.image, let renderer = model.renderer, image.id == base.photo else { continue }
+            if photo?.source != base.photo {
+                guard let small = await Task.detached(operation: { try? image.reduced() }).value else { return }
+                photo = (image.id, small)
+            }
+            guard let small = photo?.small else { return }
+            var settings = preset.applied(to: model.settings)
+            settings.geometry = base.geometry
+            settings.masks = []
+            // Too fine to see at this size, and slow to draw.
+            settings.values[.grain] = 0
+            let cropped = base.geometry.croppedSize(width: model.imageSize.width, height: model.imageSize.height)
+            let scale = 300 / min(cropped.width, cropped.height)
+            let size = (width: max(1, Int(cropped.width * scale)), height: max(1, Int(cropped.height * scale)))
+            let result = await Task.detached(priority: .utility) { [settings] in
+                try? renderer.renderImage(small, settings: settings, space: .sRGB, size: size)
+            }.value
+            // The crop or the photo can change while this is drawn.
+            if let result, base == self.base {
+                pictures[preset.id] = (preset, result)
+                fresh.insert(preset.id)
+            }
+        }
+    }
+}
+
 struct PresetPanel: View {
     @Bindable var model: EditorModel
     @Bindable var library: PresetLibrary
+    let thumbnails: PresetThumbnails
     @State private var filter = Self.all
-    @State private var thumbnails: [UUID: CGImage] = [:]
     @State private var editing: Draft?
     @State private var isPicking = false
     @State private var picksFolder = false
@@ -162,6 +239,11 @@ struct PresetPanel: View {
         var name: String
         var category: String
         var includesPerPhoto = false
+    }
+
+    private struct ThumbnailKey: Equatable {
+        var base: PresetThumbnails.Base
+        var preset: Preset
     }
 
     private var shown: [Preset] {
@@ -212,7 +294,6 @@ struct PresetPanel: View {
             }
             Spacer(minLength: 0)
         }
-        .task(id: thumbnailKey) { await makeThumbnails() }
         .onChange(of: library.presets) {
             if ![Self.all, Self.favorites].contains(filter), !library.categories.contains(filter) { filter = Self.all }
         }
@@ -246,12 +327,19 @@ struct PresetPanel: View {
         .contentShape(.rect)
     }
 
-    @ViewBuilder private func thumbnail(_ preset: Preset) -> some View {
-        if let image = thumbnails[preset.id] {
-            Image(decorative: image, scale: 1).resizable().scaledToFill()
-        } else {
-            Color(white: 0.12)
+    private func thumbnail(_ preset: Preset) -> some View {
+        Group {
+            if let image = thumbnails.picture(preset) {
+                Image(decorative: image, scale: 1).resizable().scaledToFill()
+            } else {
+                Color(white: 0.12)
+            }
         }
+        .onChange(of: ThumbnailKey(base: PresetThumbnails.base(model), preset: preset), initial: true) {
+            thumbnails.want(preset, model: model)
+        }
+        .onAppear { thumbnails.want(preset, model: model) }
+        .onDisappear { thumbnails.forget(preset) }
     }
 
     @ViewBuilder private func actions(_ preset: Preset) -> some View {
@@ -292,43 +380,6 @@ struct PresetPanel: View {
         } else {
             library.save(Preset(name: draft.name, category: draft.category, from: model.settings,
                                 includesPerPhoto: draft.includesPerPhoto))
-        }
-    }
-
-    // MARK: Thumbnails
-
-    private struct Key: Equatable {
-        var photo: ObjectIdentifier?
-        var presets: [Preset]
-        var geometry: Geometry
-        /// Presets leave these as they are, so they change the thumbnails.
-        var perPhoto: [Double]
-        var filter: String
-    }
-
-    private var thumbnailKey: Key {
-        Key(photo: model.image.map { ObjectIdentifier($0.texture) }, presets: library.presets, geometry: model.settings.geometry,
-            perPhoto: Preset.perPhoto.map { model.settings.values[$0] }, filter: filter)
-    }
-
-    /// Small renders of this photo with each preset, without the masks.
-    private func makeThumbnails() async {
-        guard let image = model.image, let renderer = model.renderer else { return }
-        var base = model.settings
-        base.masks = []
-        if base.geometry.aspect == .whiteSquare { base.geometry.aspect = .free }
-        let cropped = base.geometry.croppedSize(width: model.imageSize.width, height: model.imageSize.height)
-        let scale = 360 / min(cropped.width, cropped.height)
-        let size = (width: max(1, Int(cropped.width * scale)), height: max(1, Int(cropped.height * scale)))
-        // The ones on screen come first.
-        let first = shown, ids = Set(first.map(\.id))
-        for preset in first + library.presets.filter({ !ids.contains($0.id) }) {
-            let settings = preset.applied(to: base)
-            let result = await Task.detached {
-                try? renderer.renderImage(image, settings: settings, space: .sRGB, size: size)
-            }.value
-            if Task.isCancelled { return }
-            thumbnails[preset.id] = result
         }
     }
 }

@@ -27,6 +27,15 @@ public enum RenderError: LocalizedError {
 /// Working memory of one view or one export. Not shared between threads.
 public final class RenderScratch {
     var tile: MTLTexture?
+    /// What `tile` holds. Most sliders do not change it.
+    var content: Content?
+
+    struct Content: Equatable {
+        var source: UUID
+        var origin, axisX, axisY, frame, offset: SIMD2<Float>
+        var whiteBalance: simd_float3x3
+        var isLinear: Bool
+    }
     public init() {}
 }
 
@@ -37,6 +46,7 @@ public final class Renderer: @unchecked Sendable {
     private let shrink, resample, develop: MTLComputePipelineState
     let clearMask, paintDabs, showStroke, finishStroke: MTLComputePipelineState
     private let noMasks: MTLTexture
+    private let noGrain: MTLBuffer
 
     private static let margin = 3
     private static let maskStride = 16
@@ -87,7 +97,9 @@ public final class Renderer: @unchecked Sendable {
         empty.textureType = .type2DArray
         empty.arrayLength = EditSettings.maximumMasks
         empty.usage = .shaderRead
-        guard let noMasks = device.makeTexture(descriptor: empty) else { throw RenderError.noGPU }
+        guard let noMasks = device.makeTexture(descriptor: empty),
+              let noGrain = device.makeBuffer(length: 16, options: .storageModeShared) else { throw RenderError.noGPU }
+        self.noGrain = noGrain
         self.noMasks = noMasks
     }
 
@@ -137,6 +149,16 @@ public final class Renderer: @unchecked Sendable {
                                  look: look ?? CameraLook(pixels: pixels, width: w, height: h, camera: camera), scale: scale)
     }
 
+    /// Makes the slow parts of an edit ahead, so that the first picture shows without a wait.
+    public func warm(_ image: PreparedImage, settings: EditSettings) throws {
+        _ = try image.maps(for: settings)
+        let values = settings.values
+        if values[.grain] > 0 {
+            _ = try grainTiles.tile(GrainTiles.Key(size: values[.grainSize], roughness: 50 + values[.grainRoughness]),
+                                    device: device, onRefined: nil)
+        }
+    }
+
     /// Draws part of the edited photo into `output`.
     /// - Parameters:
     ///   - frame: Size of the whole cropped photo in output pixels.
@@ -144,13 +166,17 @@ public final class Renderer: @unchecked Sendable {
     ///     or white on the paper of a white square.
     ///   - masks: Textures from a `MaskPainter` that has drawn `settings.masks`.
     ///   - overlay: Index of a mask to show in red.
+    ///   - onRefined: For a live view. Slow parts then come from the last edit, and this is called on another thread
+    ///     when the right ones are ready, so that the view can draw again.
     public func encode(_ image: PreparedImage, to output: MTLTexture, settings: EditSettings, space: OutputSpace,
                        frame: SIMD2<Float>, offset: SIMD2<Float> = .zero, masks: MTLTexture? = nil,
-                       overlay: Int? = nil, scratch: RenderScratch, in buffer: MTLCommandBuffer) throws {
+                       overlay: Int? = nil, scratch: RenderScratch, onRefined: (@Sendable () -> Void)? = nil,
+                       in buffer: MTLCommandBuffer) throws {
         let margin = Self.margin
         let w = output.width + 2 * margin, h = output.height + 2 * margin
         if scratch.tile?.width != w || scratch.tile?.height != h {
             scratch.tile = nil
+            scratch.content = nil
             scratch.tile = try makeTexture(.rgba16Float, w, h, storage: .private)
         }
         let values = settings.values
@@ -179,14 +205,14 @@ public final class Renderer: @unchecked Sendable {
         }
 
         let isLinear = settings.toneCurve == .linear
-        let maps = try image.maps(for: settings), tables = try image.tables(for: settings), facts = tables.facts
+        let maps = try image.maps(for: settings, onRefined: onRefined), tables = try image.tables(for: settings), facts = tables.facts
         let camera = image.look.values
         let pixelScale = cropped.width / Double(max(frame.x, 1)), long = max(size.width, size.height)
         // The grain belongs to the photo, so it looks the same at every export size.
         let grainCell = Float(12000 * pixelScale / long)
-        let hasGrain = values[.grain] > 0 && grainCell < 500
-        let grain = try grainTiles.tile(size: values[.grainSize], roughness: 50 + values[.grainRoughness], device: device,
-                                        isNeeded: hasGrain)
+        let grain = values[.grain] > 0 && grainCell < 500
+            ? try grainTiles.tile(GrainTiles.Key(size: values[.grainSize], roughness: 50 + values[.grainRoughness]),
+                                  device: device, onRefined: onRefined) : nil
         var weights = [Float](repeating: 0, count: 8), sharpenGain: Float = 0
         look_sharpening(Float(image.scale / pixelScale), &weights, &sharpenGain)
         var paper = SIMD4<Float>.zero
@@ -214,7 +240,7 @@ public final class Renderer: @unchecked Sendable {
             // Smoothing acts weaker than sharpening of the same amount.
             texture: amount(.texture) * (values[.texture] < 0 ? 0.67 : 1),
             shadowTint: amount(.calibrationShadowTint), skinHue: skinHue,
-            grain: hasGrain ? look_grain_strength(Float(values[.grain]), Float(values[.grainSize]), Float(50 + values[.grainRoughness])) : 0,
+            grain: grain != nil ? look_grain_strength(Float(values[.grain]), Float(values[.grainSize]), Float(50 + values[.grainRoughness])) : 0,
             grainCell: grainCell, vignette: amount(.vignette),
             hasCamera: isLinear ? 0 : 1, hasCameraTable: isLinear ? 0 : flag(camera.has_table), hasChroma: flag(facts.has_chroma),
             hasCalibration: flag(facts.has_calibration), hasMixer: flag(facts.has_mixer), hasCurves: flag(facts.has_curves),
@@ -225,10 +251,15 @@ public final class Renderer: @unchecked Sendable {
             throw RenderError.failed("No command buffer.")
         }
         encoder.setBytes(&params, length: MemoryLayout<Params>.stride, index: 0)
-        encoder.setTexture(image.texture, index: 0)
-        encoder.setTexture(tile, index: 1)
-        encoder.setBuffer(image.cameraTable, offset: 0, index: 1)
-        dispatch(encoder, resample, w, h)
+        let content = RenderScratch.Content(source: image.id, origin: origin, axisX: params.axisX, axisY: params.axisY,
+                                            frame: frame, offset: offset, whiteBalance: maps.whiteBalance, isLinear: isLinear)
+        if scratch.content != content {
+            encoder.setTexture(image.texture, index: 0)
+            encoder.setTexture(tile, index: 1)
+            encoder.setBuffer(image.cameraTable, offset: 0, index: 1)
+            dispatch(encoder, resample, w, h)
+            scratch.content = content
+        }
 
         encoder.setTexture(tile, index: 0)
         encoder.setTexture(output, index: 1)
@@ -238,8 +269,8 @@ public final class Renderer: @unchecked Sendable {
         encoder.setBytes(&global, length: global.count * 4, index: 1)
         encoder.setBytes(&local, length: local.count * 4, index: 2)
         encoder.setBuffer(tables.buffer, offset: 0, index: 3)
-        encoder.setBuffer(grain.0, offset: 0, index: 4)
-        encoder.setBuffer(grain.1, offset: 0, index: 5)
+        encoder.setBuffer(grain?.0 ?? noGrain, offset: 0, index: 4)
+        encoder.setBuffer(grain?.1 ?? noGrain, offset: 0, index: 5)
         dispatch(encoder, develop, output.width, output.height)
         encoder.endEncoding()
     }

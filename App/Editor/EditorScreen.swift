@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 struct EditorScreen: View {
     @State private var model = EditorModel()
     @State private var library = PresetLibrary()
+    @State private var thumbnails = PresetThumbnails()
     @State private var isImporting = false
     @State private var isExporting = false
 
@@ -15,15 +16,19 @@ struct EditorScreen: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                photo
-                if model.image != nil {
-                    panel
-                        .frame(height: 236)
-                        .frame(maxWidth: .infinity)
-                    toolBar
+            GeometryReader { space in
+                VStack(spacing: 0) {
+                    photo
+                    if model.image != nil {
+                        // An iPhone SE needs the room for the photo.
+                        panel
+                            .frame(height: space.size.height < 640 ? 200 : 236)
+                            .frame(maxWidth: .infinity)
+                        toolBar
+                    }
                 }
             }
+            .ignoresSafeArea(.keyboard)
             .background(.black)
             .navigationTitle(model.fileName ?? "Fuji Editor")
             .navigationBarTitleDisplayMode(.inline)
@@ -106,7 +111,7 @@ struct EditorScreen: View {
 
     @ViewBuilder private var panel: some View {
         switch model.tool {
-        case .presets: PresetPanel(model: model, library: library)
+        case .presets: PresetPanel(model: model, library: library, thumbnails: thumbnails)
         case .adjust: AdjustPanel(model: model)
         case .crop: CropPanel(model: model)
         case .masks: MaskPanel(model: model)

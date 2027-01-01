@@ -210,12 +210,14 @@ final class EditorModel {
         guard let rawURL, let renderer, !isBusy else { return }
         isBusy = true
         defer { isBusy = false }
-        let decoder = makeDecoder()
+        let decoder = makeDecoder(), settings = self.settings
         let start = Date()
         do {
             let (linear, prepared) = try await Task.detached(priority: .userInitiated) {
                 let linear = try decoder.decode(rawURL, size: .preview(2560), device: renderer.device)
-                return (linear, try renderer.prepare(linear.texture, camera: linear.cameraJPEG, scale: linear.scale))
+                let prepared = try renderer.prepare(linear.texture, camera: linear.cameraJPEG, scale: linear.scale)
+                try renderer.warm(prepared, settings: settings)
+                return (linear, prepared)
             }.value
             image = prepared
             let notes = prepared.look.isFitted ? [] : ["The camera's look could not be measured, so a standard one is used."]
@@ -303,12 +305,16 @@ final class EditorModel {
         let file = URL.temporaryDirectory
             .appending(path: rawURL.deletingPathExtension().lastPathComponent).appendingPathExtension("jpg")
         do {
-            try await Task.detached(priority: .userInitiated) {
+            let start = Date()
+            let free = try await Task.detached(priority: .userInitiated) {
                 let linear = try decoder.decode(rawURL, size: .full, device: renderer.device)
                 let prepared = try renderer.prepare(linear.texture, camera: linear.cameraJPEG, look: look, scale: linear.scale)
                 try JPEGExporter.export(prepared, settings: settings, options: options, metadataFrom: rawURL,
                                         renderer: renderer, to: file)
+                return os_proc_available_memory() / 1_048_576
             }.value
+            let report = String(format: "Last export %.1f s", Date().timeIntervalSince(start)) + (free > 0 ? ", \(free) MB free" : "")
+            status = (status.split(separator: "\n").filter { !$0.hasPrefix("Last export") } + [Substring(report)]).joined(separator: "\n")
             return file
         } catch {
             errorMessage = error.localizedDescription

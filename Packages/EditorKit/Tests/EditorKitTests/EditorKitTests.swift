@@ -235,6 +235,34 @@ extension RenderTests {
         }
     }
 
+    /// A live picture may start with parts of the last edit, but it must end equal to the export.
+    func testLivePictureBecomesExact() throws {
+        let r = try renderer()
+        let photo = try image(r, width: 300, height: 200) { x, y in SIMD3(x + 0.05, 0.3, y + 0.05) * 0.4 }
+        let target = try r.makeTexture(.rgba8Unorm, 300, 200), scratch = RenderScratch()
+        func live(_ settings: EditSettings, _ onRefined: @escaping @Sendable () -> Void) throws -> [UInt8] {
+            let buffer = r.makeCommandBuffer()!
+            try r.encode(photo, to: target, settings: settings, space: .sRGB, frame: SIMD2(300, 200), scratch: scratch,
+                         onRefined: onRefined, in: buffer)
+            buffer.commit()
+            buffer.waitUntilCompleted()
+            var bytes = [UInt8](repeating: 0, count: 300 * 200 * 4)
+            target.getBytes(&bytes, bytesPerRow: 1200, from: MTLRegionMake2D(0, 0, 300, 200), mipmapLevel: 0)
+            return bytes
+        }
+        _ = try live(EditSettings()) {}
+        let edit = EditSettings([.temperature: 40, .shadows: 60, .grain: 60, .grainSize: 30])
+        let refined = expectation(description: "maps and grain")
+        refined.expectedFulfillmentCount = 2
+        _ = try live(edit) { refined.fulfill() }
+        wait(for: [refined], timeout: 20)
+        let result = try live(edit) { XCTFail("Nothing is left to refine.") }
+        let export = try r.renderImage(photo, settings: edit, space: .sRGB)
+        for (x, y) in [(5, 5), (150, 100), (290, 190), (80, 160)] {
+            XCTAssertEqual((0..<3).map { Int(result[(y * 300 + x) * 4 + $0]) }, pixel(export, x: x, y: y))
+        }
+    }
+
     func testMaskChangesOnlyThePaintedArea() throws {
         let r = try renderer()
         let photo = try image(r) { _, _ in SIMD3(repeating: 0.05) }
