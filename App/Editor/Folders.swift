@@ -22,7 +22,11 @@ final class ExportFolder {
         save()
     }
 
-    var isReachable: Bool { (try? url?.checkResourceIsReachable()) ?? false }
+    /// A bookmark follows a deleted folder into "Recently Deleted", where an export would be lost.
+    var isReachable: Bool {
+        guard let url, !url.pathComponents.contains(".Trash") else { return false }
+        return (try? url.checkResourceIsReachable()) ?? false
+    }
 
     private func open(_ new: URL) {
         if isScoped { url?.stopAccessingSecurityScopedResource() }

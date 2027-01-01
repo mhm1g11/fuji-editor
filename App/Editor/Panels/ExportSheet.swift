@@ -23,14 +23,12 @@ struct ExportSheet: View {
                         Text("\(Int((model.exportOptions.quality * 100).rounded()))").monospacedDigit().frame(width: 36)
                     }
                     Toggle("Keep location", isOn: $model.exportOptions.keepsLocation).tint(.green)
-                } footer: {
-                    Text("2048 px is the long edge. A square gives 2048 × 2048.")
                 }
                 Section {
                     Button("Save to Photos", systemImage: "photo") {
                         Task { isSaved = await model.exportToPhotos() }
                     }
-                    if let folder = model.exportFolder.url {
+                    if let folder = model.exportFolder.url, model.exportFolder.isReachable {
                         Button("Save to “\(folder.lastPathComponent)”", systemImage: "folder") {
                             if model.exportFolder.isReachable { saveToFolder() } else { isChoosing = true }
                         }
@@ -41,11 +39,14 @@ struct ExportSheet: View {
                 }
             }
             .disabled(model.isBusy)
-            // Outside the form, because the half-height sheet would hide its last rows.
-            .safeAreaInset(edge: .bottom) { status }
+            .safeAreaInset(edge: .bottom) { problem }
             .navigationTitle("Export")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .toolbar {
+                // In the title, because an iPhone SE has no room below the buttons.
+                ToolbarItem(placement: .principal) { status }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
         }
         // Half of an iPhone SE would hide the buttons.
         .presentationDetents([.fraction(0.8), .large])
@@ -61,7 +62,6 @@ struct ExportSheet: View {
             }
         }
         .fileDialogDefaultDirectory(model.exportFolder.url)
-        .fileDialogConfirmationLabel("Save here")
     }
 
     private func saveToFolder() {
@@ -71,22 +71,27 @@ struct ExportSheet: View {
     }
 
     @ViewBuilder private var status: some View {
-        if model.isBusy || isSaved || model.errorMessage != nil {
-            VStack(spacing: 6) {
-                if model.isBusy {
-                    HStack {
-                        ProgressView()
-                        Text("Developing the full photo").foregroundStyle(.secondary)
-                    }
-                } else if isSaved {
-                    Label("Saved", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-                }
-                if let error = model.errorMessage { Text(error).foregroundStyle(.red) }
+        if model.isBusy {
+            HStack {
+                ProgressView()
+                Text("Developing the photo")
             }
             .font(.subheadline)
-            .frame(maxWidth: .infinity)
-            .padding()
-            .background(.bar)
+        } else if isSaved {
+            Label("Saved", systemImage: "checkmark.circle.fill").labelStyle(.titleAndIcon).foregroundStyle(.green)
+        } else {
+            Text("Export").font(.headline)
+        }
+    }
+
+    @ViewBuilder private var problem: some View {
+        if let error = model.errorMessage {
+            Text(error)
+                .font(.subheadline)
+                .foregroundStyle(.red)
+                .frame(maxWidth: .infinity)
+                .padding()
+                .background(.bar)
         }
     }
 }
